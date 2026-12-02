@@ -1,25 +1,68 @@
 module Domain where
 
 import Model
-import Data.List (sortBy)
+import Data.List (nub, sortBy)
 
+-- Find a task by ID, returning Nothing when it does not exist.
 findTask :: TaskId -> Board -> Maybe Task
 findTask _ [] = Nothing
 findTask target (task:tasks)
     | taskId task == target = Just task
     | otherwise = findTask target tasks
 
+-- Insert a task only if the resulting board is valid.
 addTask :: Task -> Board -> Either String Board
 addTask task board =
-    case findTask (taskId task) board of
-        Just _  -> Left ("A task with ID " ++ show (taskId task) ++ " already exists")
-        Nothing -> Right (board ++ [task])
+    case validateBoard updatedBoard of
+        Left err -> Left err
+        Right () -> Right updatedBoard
+    where
+        updatedBoard = board ++ [task]
 
+-- Remove a task only if no remaining task depends on it.
 removeTask :: TaskId -> Board -> Either String Board
-removeTask target board =
-    if any (\task -> taskId task == target) board
-        then Right (filter (\task -> taskId task /= target) board)
-        else Left "No task exists with the given ID"
+removeTask target board
+    | not (any ((== target) . taskId) board) =
+        Left ("No task exists with ID " ++ show target)
+    | any (elem target . dependencies) remaining =
+        Left ("Task " ++ show target ++ " is still required by other tasks")
+    | otherwise = Right remaining
+    where
+        remaining = filter ((/= target) . taskId) board
+
+-- Change a task's status, requiring completed dependencies before Done.
+updateTaskStatus :: TaskId -> Status -> Board -> Either String Board
+updateTaskStatus target newStatus board =
+    case findTask target board of
+        Nothing -> Left ("No task exists with ID " ++ show target)
+        Just task
+            | newStatus == Done && not (all dependencyDone (dependencies task)) ->
+                Left ("Task " ++ show target ++ " has incomplete or missing dependencies")
+            | otherwise -> Right (map update board)
+    where
+        dependencyDone :: TaskId -> Bool
+        dependencyDone depId =
+            maybe False ((== Done) . status) (findTask depId board)
+
+        update :: Task -> Task
+        update task
+            | taskId task == target = task { status = newStatus }
+            | otherwise = task
+
+-- Check the structural consistency of a board before accepting it.
+validateBoard :: Board -> Either String ()
+validateBoard board
+    | length ids /= length (nub ids) =
+        Left "Board contains duplicate task IDs"
+    | any (\task -> taskId task `elem` dependencies task) board =
+        Left "A task cannot depend on itself"
+    | any (`notElem` ids) (concatMap dependencies board) =
+        Left "Board contains a non-existing dependency"
+    | hasCycle board =
+        Left "Board contains a dependency cycle"
+    | otherwise = Right ()
+    where
+        ids = map taskId board
 
 tasksByStatus :: Status -> Board -> [Task]
 tasksByStatus selectedStatus board =
@@ -29,6 +72,7 @@ tasksByPriority :: Priority -> Board -> [Task]
 tasksByPriority selectedPriority board =
     filter (\task -> priority task == selectedPriority) board
 
+-- Return the IDs of a task's immediate dependencies.
 directDependencies :: TaskId -> Board -> [TaskId]
 directDependencies target board =
     case findTask target board of
@@ -43,6 +87,7 @@ countByPriority :: Priority -> Board -> Int
 countByPriority selectedPriority =
     length . tasksByPriority selectedPriority
 
+-- Explore all reachable dependencies, visiting each ID at most once.
 transitiveDependencies :: TaskId -> Board -> [TaskId]
 transitiveDependencies target board =
     filter (/= target) (walk (directDependencies target board) [target] board)
@@ -57,37 +102,27 @@ transitiveDependencies target board =
                      (current:visited)
                      currentBoard
 
+-- A cycle exists when a dependency repeats on the current DFS path.
 hasCycle :: Board -> Bool
-hasCycle board = checkBoard board board
+hasCycle board = any (visit [] . taskId) board
     where
-        checkBoard [] _ = False
-        checkBoard (task:remaining) currentBoard
-            | visit (taskId task) [] currentBoard = True
-            | otherwise = checkBoard remaining currentBoard
+        visit :: [TaskId] -> TaskId -> Bool
+        visit path target =
+            target `elem` path ||
+            any (visit (target : path)) (directDependencies target board)
 
-        visit target path currentBoard
-            | elem target path = True
-            | otherwise = checkDependencies deps newPath currentBoard
-            where
-                newPath = target : path
-                deps = directDependencies target currentBoard
-
-        checkDependencies :: [TaskId] -> [TaskId] -> Board -> Bool
-        checkDependencies [] _ _ = False
-        checkDependencies (target:remaining) path currentBoard
-            | visit target path currentBoard = True
-            | otherwise = checkDependencies remaining path currentBoard
-
+-- Build a dependency tree, rejecting missing tasks and circular paths.
 buildDependencyTree :: TaskId -> Board -> Maybe DependencyTree
 buildDependencyTree target board = build target []
     where
+        build :: TaskId -> [TaskId] -> Maybe DependencyTree
         build current path
             | current `elem` path = Nothing
             | otherwise =
                 case findTask current board of
                     Nothing -> Nothing
                     Just task ->
-                        let deps = directDependencies current board
+                        let deps = dependencies task
                             newPath = current : path
                         in case buildChildren deps newPath of
                             Nothing -> Nothing
@@ -103,6 +138,7 @@ buildDependencyTree target board = build target []
                         Nothing -> Nothing
                         Just rest -> Just (tree : rest)
 
+-- Compute the number of levels in a dependency tree.
 treeDepth :: DependencyTree -> Int
 treeDepth (Node _ []) = 1
 treeDepth (Node _ children) = 1 + maximum (map treeDepth children)
