@@ -2,8 +2,8 @@ module Main where
 
 import Model
 import Domain
-import Sampleimport 
-Data.List (intercalate)
+import Sample
+import Data.List (intercalate)
 
 demoDate :: String
 demoDate = "2026-11-16"
