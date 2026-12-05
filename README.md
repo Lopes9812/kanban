@@ -85,7 +85,7 @@ readyHighPriority: IDs of the ready tasks with High priority
 countOverdueByPriority: number of overdue tasks of a priority that are not Done (uses a fold)
 blockedTasksByPriority: titles of the blocked tasks, sorted by priority
 
-Tests: 74 tests with concrete expected values, covering normal cases, edge cases, and error cases. The test program ends with an error code if any test fails.
+Tests: 70+ tests with concrete expected values, covering normal cases, edge cases, and error cases. The test program ends with an error code if any test fails.
 
 From the project root directory:
 
