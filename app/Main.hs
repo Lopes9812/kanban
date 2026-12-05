@@ -2,7 +2,26 @@ module Main where
 
 import Model
 import Domain
-import Sample
+import Sampleimport 
+Data.List (intercalate)
+
+demoDate :: String
+demoDate = "2026-11-16"
+ 
+showOutcome :: Either String Board -> String
+showOutcome (Left err) = "Error: " ++ err
+showOutcome (Right board) = "OK, the board now has " ++ show (length board) ++ " tasks"
+ 
+showValidation :: Either String () -> String
+showValidation (Left err) = "Invalid board: " ++ err
+showValidation (Right ()) = "Valid board"
+ 
+roundToOneDecimal :: Double -> Double
+roundToOneDecimal x = fromIntegral (round (x * 10) :: Int) / 10
+ 
+showTitles :: [Task] -> String
+showTitles [] = "none"
+showTitles tasks = intercalate ", " (map title tasks)
 
 main :: IO ()
 main = do
@@ -29,3 +48,58 @@ main = do
         putStrLn "Yes"
     else
         putStrLn "No"
+
+    putStrLn ""
+    putStrLn "=== Phase 2: domain operations with error handling ==="
+    putStrLn ""
+    putStrLn "Add task 7 (valid):"
+    putStrLn ("  " ++ showOutcome (addTask task7 exampleBoard))
+    putStrLn "Add task 1 again (duplicate ID):"
+    putStrLn ("  " ++ showOutcome (addTask task1 exampleBoard))
+    putStrLn "Add a task that depends on task 99 (does not exist):"
+    putStrLn ("  " ++ showOutcome (addTask (task7 { dependencies = [99] }) exampleBoard))
+    putStrLn "Add a task that depends on itself:"
+    putStrLn ("  " ++ showOutcome (addTask (task7 { dependencies = [7] }) exampleBoard))
+ 
+    putStrLn ""
+    putStrLn "Remove task 6 (nobody depends on it):"
+    putStrLn ("  " ++ showOutcome (removeTask 6 exampleBoard))
+    putStrLn "Remove task 1 (tasks 2 and 5 depend on it):"
+    putStrLn ("  " ++ showOutcome (removeTask 1 exampleBoard))
+ 
+    putStrLn ""
+    putStrLn "Mark task 3 as Done (its dependency is Done):"
+    putStrLn ("  " ++ showOutcome (updateTaskStatus 3 Done exampleBoard))
+    putStrLn "Mark task 4 as Done (task 3 is not Done yet):"
+    putStrLn ("  " ++ showOutcome (updateTaskStatus 4 Done exampleBoard))
+ 
+    putStrLn ""
+    putStrLn "Validation:"
+    putStrLn ("  Example board: " ++ showValidation (validateBoard exampleBoard))
+    putStrLn ("  Board with a cycle: " ++ showValidation (validateBoard boardWithCycle))
+ 
+    putStrLn ""
+    putStrLn ("=== Phase 2: queries (date: " ++ demoDate ++ ") ===")
+    putStrLn ""
+    putStrLn ("Blocked tasks: " ++ showTitles (blockedTasks exampleBoard))
+    putStrLn ("Ready tasks:   " ++ showTitles (readyTasks exampleBoard))
+    putStrLn ("Overdue tasks: " ++ showTitles (overdueTasks demoDate exampleBoard))
+ 
+    putStrLn ""
+    putStrLn "=== Phase 2: statistics ==="
+    putStrLn ""
+    putStrLn ("High priority tasks:   " ++ show (countByPriority High exampleBoard))
+    putStrLn ("Medium priority tasks: " ++ show (countByPriority Medium exampleBoard))
+    putStrLn ("Low priority tasks:    " ++ show (countByPriority Low exampleBoard))
+    putStrLn ("Completion rate: "
+              ++ show (roundToOneDecimal (realToFrac (completionRate exampleBoard)))
+              ++ "%")
+ 
+    putStrLn ""
+    putStrLn "=== Phase 2: pipelines ==="
+    putStrLn ""
+    putStrLn ("IDs of ready High priority tasks: " ++ show (readyHighPriority exampleBoard))
+    putStrLn ("Overdue High priority tasks not Done: "
+              ++ show (countOverdueByPriority demoDate High exampleBoard))
+    putStrLn ("Titles of blocked tasks by priority: "
+              ++ show (blockedTasksByPriority exampleBoard))
