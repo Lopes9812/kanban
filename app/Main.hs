@@ -7,18 +7,18 @@ import Data.List (intercalate)
 
 demoDate :: String
 demoDate = "2026-11-16"
- 
+
 showOutcome :: Either String Board -> String
 showOutcome (Left err) = "Error: " ++ err
 showOutcome (Right board) = "OK, the board now has " ++ show (length board) ++ " tasks"
- 
+
 showValidation :: Either String () -> String
 showValidation (Left err) = "Invalid board: " ++ err
 showValidation (Right ()) = "Valid board"
- 
+
 roundToOneDecimal :: Double -> Double
 roundToOneDecimal x = fromIntegral (round (x * 10) :: Int) / 10
- 
+
 showTitles :: [Task] -> String
 showTitles [] = "none"
 showTitles tasks = intercalate ", " (map title tasks)
@@ -43,14 +43,12 @@ main = do
     print (transitiveDependencies 6 exampleBoard)
 
     putStrLn ""
-    putStrLn "Does the example board contain a closed cycle?"
-    if hasCycle exampleBoard==True then
-        putStrLn "Yes"
-    else
-        putStrLn "No"
+    putStrLn "Does the example board contain a dependency cycle?"
+    putStrLn (if hasCycle exampleBoard then "Yes" else "No")
 
     putStrLn ""
     putStrLn "=== Phase 2: domain operations with error handling ==="
+    putStrLn "Each example starts with the original board."
     putStrLn ""
     putStrLn "Add task 7 (valid):"
     putStrLn ("  " ++ showOutcome (addTask task7 exampleBoard))
@@ -60,31 +58,41 @@ main = do
     putStrLn ("  " ++ showOutcome (addTask (task7 { dependencies = [99] }) exampleBoard))
     putStrLn "Add a task that depends on itself:"
     putStrLn ("  " ++ showOutcome (addTask (task7 { dependencies = [7] }) exampleBoard))
- 
+    putStrLn "Add task 7 as Done while it depends on unfinished task 4:"
+    let finished = task7 { status = Done, dependencies = [4] }
+    putStrLn ("  " ++ showOutcome (addTask finished exampleBoard))
+
     putStrLn ""
     putStrLn "Remove task 6 (nobody depends on it):"
     putStrLn ("  " ++ showOutcome (removeTask 6 exampleBoard))
     putStrLn "Remove task 1 (tasks 2 and 5 depend on it):"
     putStrLn ("  " ++ showOutcome (removeTask 1 exampleBoard))
- 
+
     putStrLn ""
     putStrLn "Mark task 3 as Done (its dependency is Done):"
     putStrLn ("  " ++ showOutcome (updateTaskStatus 3 Done exampleBoard))
     putStrLn "Mark task 4 as Done (task 3 is not Done yet):"
     putStrLn ("  " ++ showOutcome (updateTaskStatus 4 Done exampleBoard))
- 
+    putStrLn "Reopen task 1 while task 2 is Done:"
+    putStrLn ("  " ++ showOutcome (updateTaskStatus 1 Todo exampleBoard))
+    putStrLn "Reopen task 2 first, then task 1:"
+    let reopened = updateTaskStatus 2 Doing exampleBoard >>= updateTaskStatus 1 Todo
+    case reopened of
+        Left err -> putStrLn ("  Error: " ++ err)
+        Right board -> putStrLn ("  Tasks still Done: " ++ showTitles (tasksByStatus Done board))
+
     putStrLn ""
     putStrLn "Validation:"
     putStrLn ("  Example board: " ++ showValidation (validateBoard exampleBoard))
     putStrLn ("  Board with a cycle: " ++ showValidation (validateBoard boardWithCycle))
- 
+
     putStrLn ""
     putStrLn ("=== Phase 2: queries (date: " ++ demoDate ++ ") ===")
     putStrLn ""
     putStrLn ("Blocked tasks: " ++ showTitles (blockedTasks exampleBoard))
     putStrLn ("Ready tasks:   " ++ showTitles (readyTasks exampleBoard))
-    putStrLn ("Overdue tasks: " ++ showTitles (overdueTasks demoDate exampleBoard))
- 
+    putStrLn ("Past deadline (including Done): " ++ showTitles (overdueTasks demoDate exampleBoard))
+
     putStrLn ""
     putStrLn "=== Phase 2: statistics ==="
     putStrLn ""
@@ -94,7 +102,7 @@ main = do
     putStrLn ("Completion rate: "
               ++ show (roundToOneDecimal (realToFrac (completionRate exampleBoard)))
               ++ "%")
- 
+
     putStrLn ""
     putStrLn "=== Phase 2: pipelines ==="
     putStrLn ""

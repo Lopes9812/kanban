@@ -1,7 +1,7 @@
 module Domain where
 
 import Model
-import Data.List (nub, sortBy)
+import Data.List (find, nub, sortBy)
 
 -- Find a task by ID, returning Nothing when it does not exist.
 findTask :: TaskId -> Board -> Maybe Task
@@ -10,14 +10,24 @@ findTask target (task:tasks)
     | taskId task == target = Just task
     | otherwise = findTask target tasks
 
--- Insert a task only if the resulting board is valid.
-addTask :: Task -> Board -> Either String Board
-addTask task board =
-    case validateBoard updatedBoard of
-        Left err -> Left err
-        Right () -> Right updatedBoard
+-- A missing dependency also prevents completion.
+dependenciesDone :: Board -> Task -> Bool
+dependenciesDone board task = all isDone (dependencies task)
     where
-        updatedBoard = board ++ [task]
+        isDone depId = maybe False ((== Done) . status) (findTask depId board)
+
+-- Checking every completed task also covers indirect dependencies.
+validateCompletion :: Board -> Either String ()
+validateCompletion board =
+    case find (not . dependenciesDone board) (tasksByStatus Done board) of
+        Nothing -> Right ()
+        Just task -> Left ("Task " ++ show (taskId task) ++ " has incomplete or missing dependencies")
+
+-- Insertion can introduce invalid dependencies or an inconsistent status.
+addTask :: Task -> Board -> Either String Board
+addTask task board = updated <$ validateBoard updated
+    where
+        updated = board ++ [task]
 
 -- Remove a task only if no remaining task depends on it.
 removeTask :: TaskId -> Board -> Either String Board
@@ -30,26 +40,24 @@ removeTask target board
     where
         remaining = filter ((/= target) . taskId) board
 
--- Change a task's status, requiring completed dependencies before Done.
+-- Reopen completed dependants first, so no other task changes implicitly.
 updateTaskStatus :: TaskId -> Status -> Board -> Either String Board
-updateTaskStatus target newStatus board =
-    case findTask target board of
-        Nothing -> Left ("No task exists with ID " ++ show target)
-        Just task
-            | newStatus == Done && not (all dependencyDone (dependencies task)) ->
-                Left ("Task " ++ show target ++ " has incomplete or missing dependencies")
-            | otherwise -> Right (map update board)
+updateTaskStatus target newStatus board
+    | not (any ((== target) . taskId) board) =
+        Left ("No task exists with ID " ++ show target)
+    | newStatus /= Done
+    , Just dependent <- find (elem target . dependencies) (tasksByStatus Done board) =
+        Left ("Reopen task " ++ show (taskId dependent) ++ " before task " ++ show target)
+    | otherwise = updated <$ validateCompletion updated
     where
-        dependencyDone :: TaskId -> Bool
-        dependencyDone depId =
-            maybe False ((== Done) . status) (findTask depId board)
+        updated = map update board
 
         update :: Task -> Task
         update task
             | taskId task == target = task { status = newStatus }
             | otherwise = task
 
--- Check the structural consistency of a board before accepting it.
+-- Check the dependency graph before checking task statuses.
 validateBoard :: Board -> Either String ()
 validateBoard board
     | length ids /= length (nub ids) =
@@ -60,7 +68,7 @@ validateBoard board
         Left "Board contains a non-existing dependency"
     | hasCycle board =
         Left "Board contains a dependency cycle"
-    | otherwise = Right ()
+    | otherwise = validateCompletion board
     where
         ids = map taskId board
 
@@ -143,30 +151,14 @@ treeDepth :: DependencyTree -> Int
 treeDepth (Node _ []) = 1
 treeDepth (Node _ children) = 1 + maximum (map treeDepth children)
 
+openTasks :: Board -> [Task]
+openTasks = filter ((/= Done) . status)
+
 blockedTasks :: Board -> [Task]
-blockedTasks board =
-    filter aux board
-    where
-        aux :: Task -> Bool
-        aux task =
-            any (\depId ->
-                case findTask depId board of
-                    Nothing  -> True
-                    Just dep -> status dep /= Done
-                ) (dependencies task) 
+blockedTasks board = filter (not . dependenciesDone board) (openTasks board)
 
 readyTasks :: Board -> [Task]
-readyTasks board =
-    filter aux board
-    where
-        aux :: Task -> Bool
-        aux task = 
-            status task /= Done &&
-            all (\depId ->
-                case findTask depId board of
-                    Nothing  -> False
-                    Just dep -> status dep == Done
-                ) (dependencies task)
+readyTasks board = filter (dependenciesDone board) (openTasks board)
 
 overdueTasks :: String -> Board -> [Task]
 overdueTasks currentDate board =
@@ -183,17 +175,19 @@ completionRate [] = 0
 completionRate board =
     (fromIntegral (countByStatus Done board) / fromIntegral (length board)) * 100
 
--- Pipeline 1: Checks what high-priority tasks are ready to be completed (tasks which are not currently ready, but whose dependencies are)
+-- IDs of ready tasks with high priority.
 readyHighPriority :: Board -> [TaskId]
-readyHighPriority board =
-    (map taskId . tasksByPriority High . readyTasks) board
+readyHighPriority = map taskId . tasksByPriority High . readyTasks
 
--- Pipeline 2: Counts how many tasks of a certain priority (chosen by the user as input) are currently overdue and not listed as "done"
+-- Count only unfinished tasks whose deadline has passed.
 countOverdueByPriority :: String -> Priority -> Board -> Int
 countOverdueByPriority currentDate selectedPriority =
-    foldr (\_ acc -> acc + 1) 0 . filter (\task -> status task /= Done) . tasksByPriority selectedPriority . overdueTasks currentDate
+    foldr (\_ acc -> acc + 1) 0
+    . tasksByPriority selectedPriority
+    . overdueTasks currentDate
+    . openTasks
 
--- Pipeline 3: Gives a list of titles of blocked tasks (tasks whose dependencies aren't completed), organized by priority
+-- Titles of blocked tasks, from low to high priority.
 blockedTasksByPriority :: Board -> [String]
 blockedTasksByPriority =
     map title .

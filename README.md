@@ -1,113 +1,97 @@
 # Kanban Task Manager
 
-A Kanban task manager with task dependencies, developed in Haskell for the Functional Programming course at UTAD. It models tasks with a status, priority, deadline, and dependencies, and checks board consistency (for example, by detecting dependency cycles).
+A Haskell project for the Functional Programming course at UTAD. Each task has
+an ID, a title, a status, a priority, an optional deadline and a list of tasks
+it depends on.
 
-## Phase 1
+The Phase 2 demonstration uses a sample board in memory. It shows how task
+dependencies affect which tasks can be completed, reopened or removed.
 
-- Data model: `Status`, `Priority`, `Task`, `Board`, `DependencyTree`
-- Task search, addition, and removal
-- Direct and transitive dependencies
-- Cycle detection
-- Dependency tree construction
-- Sample data and initial tests
+## Run the project
 
-## Requirements
+Install GHC and run these commands from the repository root. No extra Haskell
+packages are needed.
 
-- GHC (Glasgow Haskell Compiler)
-
-## Compile and run the demonstration
-
-From the project root directory:
-
-```powershell
-ghc -isrc app/Main.hs -o haskban
-.\haskban.exe
-```
-
-You can also run the program directly without creating an executable:
-
-```powershell
+```sh
 runghc -isrc app/Main.hs
-```
-
-## Run the tests
-
-Run the tests directly:
-
-```powershell
 runghc -isrc test/Spec.hs
 ```
 
-Alternatively, compile the tests and run the generated executable:
+To build standalone executables, run
 
-```powershell
-ghc -isrc test/Spec.hs -o tests
-.\tests.exe
+```sh
+ghc -Wall -isrc app/Main.hs -o haskban
+ghc -Wall -isrc test/Spec.hs -o tests
 ```
+
+| Platform | Demonstration | Tests |
+| --- | --- | --- |
+| Windows PowerShell | `.\haskban.exe` | `.\tests.exe` |
+| Linux or macOS | `./haskban` | `./tests` |
+
+The demonstration includes deliberate errors to show how invalid operations
+are handled. The test program reports each result and prints a single total
+for both phases. Any failed test shows the expected and actual values and
+causes the program to exit with a nonzero status.
+
+## Board rules
+
+Phase 1 introduced the task model, lookup by ID, direct and transitive
+dependencies, cycle detection and dependency trees. Phase 2 adds board
+validation, status changes, queries and statistics.
+
+- Every task has a unique ID. Dependencies must exist and cannot form cycles,
+  including a task depending on itself.
+- A task can be added as `Done` or moved to `Done` only when all its dependencies
+  are already `Done`.
+- To reopen a task, first reopen any completed tasks that depend on it.
+  Changing one task never changes the status of another.
+- A task can be removed only when no other task depends on it.
+
+Use `validateBoard` to check the IDs, dependencies and completion states of a
+board constructed by hand. Starting from a valid board, `addTask`, `removeTask`
+and `updateTaskStatus` return either an error (`Left`) or another valid board
+(`Right`). A status change leaves the dependency graph intact, so it only needs
+to check completion. Task lookup and tree construction use `Maybe` when a
+result may be absent.
+
+For example, tasks 1 and 2 are both complete on the sample board, and task 2
+depends on task 1. Reopening task 1 first gives `Left "Reopen task 2 before task 1"`.
+The following expression reopens them in the correct order. The second update
+receives the board returned by the first.
+
+```haskell
+updateTaskStatus 2 Doing exampleBoard >>= updateTaskStatus 1 Todo
+```
+
+## Queries and statistics
+
+| Function | Result |
+| --- | --- |
+| `blockedTasks` | Open tasks with at least one missing or unfinished dependency |
+| `readyTasks` | Open tasks whose dependencies are all complete, including tasks with no dependencies |
+| `overdueTasks` | All tasks with a deadline before the supplied date, including completed tasks |
+| `tasksByStatus`, `tasksByPriority` | Tasks matching a status or priority |
+| `countByStatus`, `countByPriority` | Number of matching tasks |
+| `completionRate` | Percentage of completed tasks, or zero for an empty board |
+| `readyHighPriority` | IDs of ready tasks with high priority |
+| `countOverdueByPriority` | Number of open tasks of a given priority past their deadline |
+| `blockedTasksByPriority` | Titles of blocked tasks ordered from low to high priority |
+
+Open tasks have status `Todo` or `Doing`. Dates use zero-padded `YYYY-MM-DD`
+strings so they can be compared directly. Tasks without a deadline are ignored
+in date queries.
+
+The demonstration uses 2026-11-16. Tasks 1, 2 and 3 are past their deadlines,
+but only task 3 is still open. Tasks 3 and 5 are ready, and tasks 4 and 6 are
+blocked. Two of the six tasks are complete (33.3%).
 
 ## Project structure
 
-```text
-haskban/
-├── app/Main.hs       -- demonstration program
-├── src/
-│   ├── Model.hs      -- data types
-│   ├── Domain.hs     -- pure domain functions
-│   └── Sample.hs     -- sample data
-├── test/Spec.hs      -- tests
-└── README.md
-```
-
-## Phase 2
-
-Safe board operations (they return Either String ...: Left with an error message, Right with the result):
-
-addTask rejects duplicate IDs, dependencies that do not exist, tasks that depend on themselves, and insertions that would create a cycle
-removeTask rejects unknown IDs and tasks that other tasks still depend on
-updateTaskStatus does not allow a task to become Done while some of its dependencies are not Done
-validateBoard checks duplicate IDs, missing dependencies, self-dependencies, and cycles
-
-Queries:
-
-blockedTasks: tasks with at least one dependency that is not Done
-readyTasks: tasks that are not Done and whose dependencies are all Done
-overdueTasks: tasks whose deadline is before a given date (YYYY-MM-DD); tasks without a deadline are ignored
-tasksByStatus, tasksByPriority
-
-Statistics:
-
-countByStatus, countByPriority
-completionRate: percentage of tasks that are Done (0 for an empty board)
-
-Pipelines (several transformations combined with function composition):
-
-readyHighPriority: IDs of the ready tasks with High priority
-countOverdueByPriority: number of overdue tasks of a priority that are not Done (uses a fold)
-blockedTasksByPriority: titles of the blocked tasks, sorted by priority
-
-Tests: 70+ tests with concrete expected values, covering normal cases, edge cases, and error cases. The test program ends with an error code if any test fails.
-
-From the project root directory:
-
-powershell
-ghc -isrc app/Main.hs -o haskban
-.\haskban.exe
-
-You can also run the program directly without creating an executable:
-
-powershell
-runghc -isrc app/Main.hs
-Run the tests
-
-Run the tests directly:
-
-powershell
-runghc -isrc test/Spec.hs
-
-Alternatively, compile the tests and run the generated executable:
-
-powershell
-ghc -isrc test/Spec.hs -o tests
-.\tests.exe
-
-Each test prints [PASS] or [FAIL] (with the expected and the actual value), followed by a summary.
+| File | Responsibility |
+| --- | --- |
+| [src/Model.hs](src/Model.hs) | Task, status, priority, board and dependency tree types |
+| [src/Domain.hs](src/Domain.hs) | Pure board operations, validation, dependency traversal, queries and statistics |
+| [src/Sample.hs](src/Sample.hs) | Example tasks, boards and an expected dependency tree |
+| [app/Main.hs](app/Main.hs) | Console demonstration |
+| [test/Spec.hs](test/Spec.hs) | Test cases, failure details and combined result |
