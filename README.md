@@ -9,8 +9,8 @@ dependencies affect which tasks can be completed, reopened or removed.
 
 ## Run the project
 
-Install GHC and run these commands from the repository root. No extra Haskell
-packages are needed.
+Run these commands from the repository root with GHC. The project uses
+`base` and `containers`, both included with GHC.
 
 ```sh
 runghc -isrc app/Main.hs
@@ -86,12 +86,39 @@ The demonstration uses 2026-11-16. Tasks 1, 2 and 3 are past their deadlines,
 but only task 3 is still open. Tasks 3 and 5 are ready, and tasks 4 and 6 are
 blocked. Two of the six tasks are complete (33.3%).
 
+## How the main functions work
+
+Task 6 depends on tasks 4 and 5. Both branches eventually reach task 1. This
+example illustrates why the dependency functions treat repeated IDs differently.
+
+- `hasCycle` uses depth-first search. Reaching an ID on the current path means
+  there is a cycle. Reaching an ID whose dependencies have already been checked
+  is safe. The search uses `foldM` to pass the finished IDs between branches
+  and stop on the first cycle.
+- `transitiveDependencies` visits tasks with a queue and records each ID once.
+  It returns the IDs in reverse order of discovery. Task 1 appears once in the
+  result for task 6.
+- `buildDependencyTree` builds children before parents and reuses the subtree
+  for task 1 in both branches. `traverse` looks up all children in the order
+  listed by the parent. If any lookup fails, the entire result is `Nothing`.
+  Walking the resulting tree still follows every branch. The longest branch
+  for task 6 has five levels.
+
+For statistics, `completionRate` uses `foldr` to accumulate a pair of counts
+(completed, total) in one pass. An empty board gives zero. The deadline filter
+uses `maybe False (< today) . deadline` so a missing deadline fails the filter.
+
+The tests include a board of 100 tasks where each task depends on the previous
+two when available. They also check priority ordering with tasks supplied out
+of order, including two tasks tied at the same priority.
+
 ## Project structure
 
 | File | Responsibility |
 | --- | --- |
 | [src/Model.hs](src/Model.hs) | Task, status, priority, board and dependency tree types |
-| [src/Domain.hs](src/Domain.hs) | Pure board operations, validation, dependency traversal, queries and statistics |
+| [src/Domain.hs](src/Domain.hs) | Pure board operations, status rules, queries and statistics. Also exports the dependency functions used by the application |
+| [src/Dependencies.hs](src/Dependencies.hs) | Dependency validation, graph traversal and tree construction |
 | [src/Sample.hs](src/Sample.hs) | Example tasks, boards and an expected dependency tree |
 | [app/Main.hs](app/Main.hs) | Console demonstration |
 | [test/Spec.hs](test/Spec.hs) | Test cases, failure details and combined result |

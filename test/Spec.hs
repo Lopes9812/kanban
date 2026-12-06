@@ -5,6 +5,7 @@ import Model
 import Sample
 import Control.Monad (when)
 import Data.List (sort)
+import Data.Maybe (isJust)
 import System.Exit (exitFailure)
 
 data TestResult = TestResult
@@ -42,6 +43,14 @@ boardWithTask3Done :: Board
 boardWithTask3Done =
     [ task1, task2, task3 { status = Done }, task4, task5, task6 ]
 
+-- Each task depends on the previous two when they exist. Many paths share
+-- the same tasks, so visiting every path separately becomes expensive.
+sharedBoard :: Int -> Board
+sharedBoard n =
+    [ task7 { taskId = i, dependencies = [max 1 (i - 2) .. i - 1] }
+    | i <- [1 .. n]
+    ]
+
 findTaskTests :: [TestResult]
 findTaskTests =
     [ assertEqual "finds the requested task" (Just task1) (findTask 1 exampleBoard)
@@ -52,19 +61,44 @@ findTaskTests =
 dependencyTests :: [TestResult]
 dependencyTests =
     [ assertEqual "direct dependencies" [3] (directDependencies 4 exampleBoard)
-    , assertEqual "shared dependencies appear once"
-        [1, 2, 3, 4, 5] (sort (transitiveDependencies 6 exampleBoard))
+    , assertEqual "lists shared dependencies once in reverse breadth-first order"
+        [2, 1, 3, 5, 4] (transitiveDependencies 6 exampleBoard)
+    , assertEqual "an unknown root has no reachable dependencies"
+        [] (transitiveDependencies 99 exampleBoard)
     , assertEqual "a cycle does not include the starting task in its own results"
         [1] (transitiveDependencies 10 boardWithCycle)
     , assertEqual "detects a cycle" True (hasCycle boardWithCycle)
     , assertEqual "a shared dependency is not a cycle" False (hasCycle exampleBoard)
+    , assertEqual "a self-dependency is a cycle" True (hasCycle [taskDependingOnItself])
+    , assertEqual "a missing dependency alone is not a cycle"
+        False (hasCycle [taskWithMissingDependency])
+    , assertEqual "detects a cycle in a disconnected component"
+        True (hasCycle (task7 : boardWithCycle))
+    , assertEqual "handles many paths through the same tasks"
+        (Right ()) (validateBoard (sharedBoard 100))
+    , assertEqual "reaches every earlier task once even when paths overlap"
+        [1 .. 99] (sort (transitiveDependencies 100 (sharedBoard 100)))
+    , assertEqual "builds a tree with many shared subtrees"
+        True (isJust (buildDependencyTree 100 (sharedBoard 100)))
     , assertEqual "builds the expected tree"
         (Just expectedTree) (buildDependencyTree 4 exampleBoard)
+    , assertEqual "keeps both branches in the original dependency order"
+        (Just (Node task6 [expectedTree, Node task5 [Node task1 []]]))
+        (buildDependencyTree 6 exampleBoard)
+    , assertEqual "an unrelated cycle does not invalidate a separate tree"
+        (Just (Node task7 [])) (buildDependencyTree 7 (task7 : boardWithCycle))
+    , assertEqual "rejects an unknown tree root" Nothing (buildDependencyTree 99 exampleBoard)
     , assertEqual "rejects a cyclic tree" Nothing (buildDependencyTree 10 boardWithCycle)
     , assertEqual "rejects a tree with a missing dependency"
         Nothing (buildDependencyTree 7 [taskWithMissingDependency])
+    , assertEqual "rejects the whole tree when a later child is missing"
+        Nothing (buildDependencyTree 7 [task1, task7 { dependencies = [1, 99] }])
     , assertEqual "counts the levels in a tree" 4 (treeDepth expectedTree)
     , assertEqual "a leaf has depth one" 1 (treeDepth (Node task1 []))
+    , assertEqual "depth follows the longest branch even if it comes last"
+        (Just 5)
+        (fmap treeDepth (buildDependencyTree 6
+            [task1, task2, task3, task4, task5, task6 { dependencies = [5, 4] }]))
     ]
 
 addTaskTests :: [TestResult]
@@ -225,6 +259,9 @@ overdueTasksTests =
         [1] (map taskId (overdueTasks "2026-11-12" exampleBoard))
     , assertEqual "tasks without a deadline are ignored (edge case)"
         [1, 2, 3, 4, 6] (map taskId (overdueTasks "2099-01-01" exampleBoard))
+    , assertEqual "compares deadlines across years"
+        [1] (map taskId (overdueTasks "2027-01-01"
+            [task1 { deadline = Just "2026-12-31" }, task2 { deadline = Just "2027-01-02" }]))
     , assertEqual "empty board has no overdue tasks (edge case)"
         [] (map taskId (overdueTasks "2026-11-16" []))
     ]
@@ -240,6 +277,8 @@ statisticsTests =
         0 (countByPriority High [])
     , assertApprox "completion rate of the example board (2 of 6)"
         33.33 (completionRate exampleBoard)
+    , assertApprox "both Todo and Doing count towards the total"
+        25 (completionRate [task1, task5, task7, task2 { status = Todo }])
     , assertApprox "completion rate when every task is Done (edge case)"
         100 (completionRate [task1, task2])
     , assertApprox "completion rate when no task is Done (edge case)"
@@ -258,11 +297,25 @@ pipelineTests =
         1 (countOverdueByPriority "2026-11-16" High exampleBoard)
     , assertEqual "no overdue Medium priority tasks"
         0 (countOverdueByPriority "2026-11-16" Medium exampleBoard)
+    , assertEqual "counts all overdue open tasks of the requested priority"
+        2 (countOverdueByPriority "2026-11-21" Medium exampleBoard)
     , assertEqual "titles of blocked tasks"
         ["Test the features", "Review the project"] (blockedTasksByPriority exampleBoard)
+    , assertEqual "sorts mixed priorities from Low to High and preserves ties"
+        [title task7, title task4, title task6, title task5]
+        (blockedTasksByPriority mixedPriorities)
+    , assertEqual "excludes blocked tasks even when they have high priority"
+        [3] (readyHighPriority mixedPriorities)
     , assertEqual "no blocked tasks on an empty board (edge case)"
         [] (blockedTasksByPriority [])
     ]
+    where
+        mixedPriorities =
+            [ task1, task2, task3
+            , task5 { priority = High, dependencies = [3] }
+            , task4, task6
+            , task7 { priority = Low, dependencies = [3] }
+            ]
 
 suites :: [(String, [TestResult])]
 suites =

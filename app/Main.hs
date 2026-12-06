@@ -4,6 +4,7 @@ import Model
 import Domain
 import Sample
 import Data.List (intercalate)
+import Text.Printf (printf)
 
 demoDate :: String
 demoDate = "2026-11-16"
@@ -15,9 +16,6 @@ showOutcome (Right board) = "OK, the board now has " ++ show (length board) ++ "
 showValidation :: Either String () -> String
 showValidation (Left err) = "Invalid board: " ++ err
 showValidation (Right ()) = "Valid board"
-
-roundToOneDecimal :: Double -> Double
-roundToOneDecimal x = fromIntegral (round (x * 10) :: Int) / 10
 
 showTitles :: [Task] -> String
 showTitles [] = "none"
@@ -41,6 +39,10 @@ main = do
     putStrLn ""
     putStrLn "Transitive dependencies of task 6:"
     print (transitiveDependencies 6 exampleBoard)
+    putStrLn "Depth of the dependency tree for task 6:"
+    case buildDependencyTree 6 exampleBoard of
+        Nothing -> putStrLn "Cannot build the dependency tree."
+        Just tree -> print (treeDepth tree)
 
     putStrLn ""
     putStrLn "Does the example board contain a dependency cycle?"
@@ -99,9 +101,7 @@ main = do
     putStrLn ("High priority tasks:   " ++ show (countByPriority High exampleBoard))
     putStrLn ("Medium priority tasks: " ++ show (countByPriority Medium exampleBoard))
     putStrLn ("Low priority tasks:    " ++ show (countByPriority Low exampleBoard))
-    putStrLn ("Completion rate: "
-              ++ show (roundToOneDecimal (realToFrac (completionRate exampleBoard)))
-              ++ "%")
+    printf "Completion rate: %.1f%%\n" (completionRate exampleBoard)
 
     putStrLn ""
     putStrLn "=== Phase 2: pipelines ==="
