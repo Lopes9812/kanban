@@ -1,0 +1,10 @@
+1|Define the requirements|Done|High|2026-11-20|
+2|Design the layout|Done|Medium|2026-11-27|1
+3|Set up the repository|Done|Low|2026-11-22|
+4|Build the home page|Doing|High|2026-12-10|2,3
+5|Build the contact form|Todo|Medium|2026-12-15|2,3
+6|Write the content|Doing|Medium|-|1
+7|Add analytics|Todo|Low|-|4
+8|Test on mobile devices|Todo|High|2026-12-18|4,5
+9|Publish the website|Todo|High|2026-12-20|6,7,8
+10|Write the user guide|Todo|Low|2026-12-12|6
