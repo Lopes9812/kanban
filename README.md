@@ -23,6 +23,15 @@ To build standalone executables, run
 ghc -Wall -isrc app/Main.hs -o haskban
 ghc -Wall -isrc test/Spec.hs -o tests
 ```
+The tests for `Reports.hs` are in a separate program, so they run without the
+main suite:
+
+```sh
+runghc -isrc test/ReportsSpec.hs
+```
+
+It prints one line for every test, a total at the end, and exits with a nonzero
+status if a test fails.
 
 | Platform | Demonstration | Tests |
 | --- | --- | --- |
@@ -86,6 +95,55 @@ The demonstration uses 2026-11-16. Tasks 1, 2 and 3 are past their deadlines,
 but only task 3 is still open. Tasks 3 and 5 are ready, and tasks 4 and 6 are
 blocked. Two of the six tasks are complete (33.3%).
 
+## Reports
+
+`src/Reports.hs` turns the board into text. It does no IO: every function
+receives data and returns a `String` without a final newline, so the caller
+prints it with `putStrLn`. The filtering and the calculations are not written
+again here. `Reports` calls the functions of `Domain` and only decides how the
+results look.
+
+| Function | Shows |
+| --- | --- |
+| `renderTask`, `renderTasks` | One task, or a list of tasks, one line per task |
+| `renderBoard` | The board grouped as Todo, Doing and Done |
+| `renderByStatus`, `renderByPriority`, `renderByStatusAndPriority` | Tasks selected with `tasksByStatus` and `tasksByPriority` |
+| `renderReady`, `renderBlocked` | The results of `readyTasks` and `blockedTasks` |
+| `renderOverdue` | Open tasks past their deadline, separated from Done tasks past their deadline |
+| `renderDependencies` | Direct dependencies, transitive dependencies and the dependency tree of a task |
+| `renderDependencyTree` | A dependency tree, indented one level for each dependency |
+| `renderStatistics` | Counts by status and priority, completion percentage, and the number of ready, blocked and overdue tasks |
+
+`overdueTasks` also returns completed tasks whose deadline has passed, so
+`renderOverdue` shows two groups: open tasks that need attention and Done tasks
+that are only past their date. `renderDependencies` reports an unavailable tree
+instead of failing when `buildDependencyTree` returns `Nothing`, and it marks a
+dependency that is not on the board as `(missing)`.
+
+For example, `renderStatistics "2026-11-16" exampleBoard` gives:
+
+```text
+Tasks: 6
+By status: Todo 2, Doing 2, Done 2
+By priority: High 3, Medium 2, Low 1
+Completion: 33.3% (2 of 6 done)
+Ready: 2, blocked: 2, overdue (open): 1
+```
+
+`renderDependencies 6 exampleBoard` ends with the tree of task 6. A task that is
+reached through two branches, such as task 1, appears in both:
+
+```text
+Dependency tree (depth 5):
+  #6 Review the project [Todo]
+    #4 Test the features [Todo]
+      #3 Implement the features [Doing]
+        #2 Model the data [Done]
+          #1 Plan the project [Done]
+    #5 Prepare the documentation [Doing]
+      #1 Plan the project [Done]
+```
+
 ## How the main functions work
 
 Task 6 depends on tasks 4 and 5. Both branches eventually reach task 1. This
@@ -122,3 +180,6 @@ of order, including two tasks tied at the same priority.
 | [src/Sample.hs](src/Sample.hs) | Example tasks, boards and an expected dependency tree |
 | [app/Main.hs](app/Main.hs) | Console demonstration |
 | [test/Spec.hs](test/Spec.hs) | Test cases, failure details and combined result |
+| [src/Reports.hs](src/Reports.hs) | Pure functions that turn tasks, dependencies and statistics into text |
+| [test/ReportsSpec.hs](test/ReportsSpec.hs) | Tests for the report functions, run separately from `test/Spec.hs` |
+| [data/demo.txt](data/demo.txt) | Demonstration board with ten tasks |
