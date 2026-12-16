@@ -9,7 +9,6 @@ build-type:    Simple
 extra-source-files:
     README.md
     data/demo.txt
-    docs/Demonstracao.md
     test/ManualTests.md
 
 source-repository head

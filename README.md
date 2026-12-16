@@ -24,17 +24,10 @@ cabal run haskban
 cabal test all --test-show-details=direct
 ```
 
-## Try it
+## Menu
 
 The program starts with six sample tasks. Choose **20** for an empty board
-or **14** to load `data/demo.txt`. The latter contains ten website tasks.
-
-Choose **12** and enter **8** to see why mobile testing is blocked. Use
-**4** to mark tasks **4** and **5** as **3** (Done). Option **10** now lists
-task 8 as ready. See the [full example](docs/Demonstracao.md) for the
-execution order, saving and reloading, and a circular dependency.
-
-## Menu
+or **14** to load the ten tasks in `data/demo.txt`.
 
 | Options | What they do |
 | --- | --- |
