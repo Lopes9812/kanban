@@ -1,14 +1,9 @@
--- Presentation of the board as text.
--- Every function here is pure: it receives data and returns a String.
--- The filtering and the calculations come from Domain; this module only
--- decides how the results look. None of the results ends with a newline,
--- so the caller can print them with putStrLn.
 module Reports
     ( renderTask, renderTasks, renderBoard
     , renderByStatus, renderByPriority, renderByStatusAndPriority
     , renderReady, renderBlocked, renderOverdue
     , renderDependencies, renderDependencyTree
-    , renderStatistics
+    , renderStatistics, renderPlan, renderReport
     ) where
 
 import Data.List (intercalate, sort)
@@ -16,8 +11,6 @@ import Text.Printf (printf)
 
 import Model
 import Domain
-
--- ---------- Small helpers ----------
 
 joinLines :: [String] -> String
 joinLines = intercalate "\n"
@@ -31,8 +24,6 @@ titled :: String -> [Task] -> String
 titled heading tasks =
     heading ++ " (" ++ show (length tasks) ++ ")\n"
     ++ indentBlock (renderTasks tasks)
-
--- ---------- Tasks ----------
 
 renderDeadline :: Maybe String -> String
 renderDeadline = maybe "no deadline" ("due " ++)
@@ -54,8 +45,6 @@ renderTasks :: [Task] -> String
 renderTasks [] = "(none)"
 renderTasks tasks = joinLines (map renderTask tasks)
 
--- ---------- The board and filtered views ----------
-
 -- The board grouped by status: Todo, then Doing, then Done
 renderBoard :: Board -> String
 renderBoard board =
@@ -63,21 +52,32 @@ renderBoard board =
     where
         group selected = titled (show selected) (tasksByStatus selected board)
 
+-- A status and a priority both describe a group of tasks in a report.
+class ReportGroup a where
+    describe :: a -> String
+    selectTasks :: a -> Board -> [Task]
+
+instance ReportGroup Status where
+    describe s = "Status " ++ show s
+    selectTasks = tasksByStatus
+
+instance ReportGroup Priority where
+    describe p = "Priority " ++ show p
+    selectTasks = tasksByPriority
+
+renderGroup :: ReportGroup a => a -> Board -> String
+renderGroup value = titled (describe value) . selectTasks value
+
 renderByStatus :: Status -> Board -> String
-renderByStatus selected board =
-    titled ("Status " ++ show selected) (tasksByStatus selected board)
+renderByStatus = renderGroup
 
 renderByPriority :: Priority -> Board -> String
-renderByPriority selected board =
-    titled ("Priority " ++ show selected) (tasksByPriority selected board)
+renderByPriority = renderGroup
 
--- The two Domain filters one after the other
 renderByStatusAndPriority :: Status -> Priority -> Board -> String
 renderByStatusAndPriority selectedStatus selectedPriority board =
     titled ("Status " ++ show selectedStatus ++ ", priority " ++ show selectedPriority)
            (tasksByPriority selectedPriority (tasksByStatus selectedStatus board))
-
--- ---------- Ready, blocked and overdue tasks ----------
 
 renderReady :: Board -> String
 renderReady = titled "Ready tasks" . readyTasks
@@ -95,8 +95,6 @@ renderOverdue today board =
     ++ "\n\n"
     ++ titled "Past their deadline but already Done"
               (overdueTasks today (tasksByStatus Done board))
-
--- ---------- Dependencies ----------
 
 -- A task ID followed by its title, or a note when the task does not exist
 describeId :: Board -> TaskId -> String
@@ -125,25 +123,28 @@ renderDependencies target board =
         treeSection =
             case buildDependencyTree target board of
                 Nothing -> "Dependency tree unavailable: the dependencies are circular or incomplete"
-                Just tree ->
-                    "Dependency tree (depth " ++ show (treeDepth tree) ++ "):\n"
-                    ++ indentBlock (renderDependencyTree tree)
+                Just tree -> treePreview tree
 
--- One task per line; each level of the tree is indented two more spaces
+-- A small board can have exponentially many paths through shared tasks.
+-- Stop before expanding a huge tree in the terminal.
+treePreview :: DependencyTree -> String
+treePreview tree =
+    case splitAt 200 (treeLines tree) of
+        (shown, []) -> "Dependency tree (depth " ++ show (treeDepth tree) ++ "):\n"
+                       ++ joinLines (map ("  " ++) shown)
+        (shown, _) -> "Dependency tree (first 200 lines):\n"
+                      ++ joinLines (map ("  " ++) shown) ++ "\n  ..."
+
+-- Indent the lines of each child one level below its parent.
 renderDependencyTree :: DependencyTree -> String
-renderDependencyTree = joinLines . treeLines 0
+renderDependencyTree = joinLines . treeLines
+
+treeLines :: DependencyTree -> [String]
+treeLines = foldTree nodeLines
     where
-        treeLines :: Int -> DependencyTree -> [String]
-        treeLines level (Node task children) =
-            (replicate (2 * level) ' ' ++ treeNode task)
-            : concatMap (treeLines (level + 1)) children
-
-        treeNode :: Task -> String
-        treeNode task =
-            "#" ++ show (taskId task) ++ " " ++ title task
-            ++ " [" ++ show (status task) ++ "]"
-
--- ---------- Statistics ----------
+        nodeLines task children =
+            ("#" ++ show (taskId task) ++ " " ++ title task ++ " [" ++ show (status task) ++ "]")
+            : map ("  " ++) (concat children)
 
 -- Percentage with one decimal place, for example 33.3%
 formatPercent :: Float -> String
@@ -168,3 +169,24 @@ renderStatistics today board = joinLines
     ]
     where
         total = length board
+
+-- The first group in the order can already be worked on.
+renderPlan :: Maybe Int -> Board -> String
+renderPlan limit board =
+    case executionOrder board of
+        Left err -> "Error: " ++ err
+        Right tasks ->
+            let selected = maybe tasks (\n -> take n tasks) limit
+                ready = takeWhile (dependenciesDone board) selected
+                later = drop (length ready) selected
+            in titled "Ready now" ready ++ "\n\n" ++ titled "After dependencies" later
+
+renderReport :: String -> Board -> String
+renderReport today board = intercalate "\n\n"
+    [ "Kanban board - " ++ today
+    , renderStatistics today board
+    , renderBoard board
+    , "Execution order"
+    , renderPlan Nothing board
+    , renderOverdue today board
+    ]

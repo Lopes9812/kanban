@@ -1,73 +1,110 @@
 module Domain
-    ( findTask, addTask, removeTask, updateTaskStatus, validateBoard
-    , directDependencies, transitiveDependencies, hasCycle, buildDependencyTree, treeDepth
-    , dependenciesDone, validateCompletion, openTasks, blockedTasks, readyTasks, overdueTasks
-    , tasksByStatus, tasksByPriority, countByStatus, countByPriority, completionRate
+    ( findTask, nextTaskId, addTask, removeTask, updateTask, updateTaskStatus
+    , validTitle, validDate, validateBoard, checkedBoard, validateCompletion
+    , directDependencies, transitiveDependencies, hasCycle, topologicalOrder
+    , buildDependencyTree, foldTree, treeDepth, executionOrder
+    , dependenciesDone, openTasks, blockedTasks, readyTasks, overdueTasks
+    , tasksByStatus, tasksByPriority, tasksByDeadline, searchTitle
+    , countByStatus, countByPriority, completionRate
     , readyHighPriority, countOverdueByPriority, blockedTasksByPriority
     ) where
 
-import Model
+import Data.Char (isControl, isSpace, toLower)
+import Data.List (find, isInfixOf, sortBy, sortOn)
+import Data.Time (Day, defaultTimeLocale, parseTimeM)
 import Dependencies
-import Data.List (find, sortOn)
-import Data.Maybe (isNothing)
-import qualified Data.IntSet as Set
+import Model
 
-findTask :: TaskId -> Board -> Maybe Task
-findTask target = find ((== target) . taskId)
-
-directDependencies :: TaskId -> Board -> [TaskId]
-directDependencies target = maybe [] dependencies . findTask target
-
--- All tasks in the same query share the set of completed IDs.
-dependenciesDone :: Board -> Task -> Bool
-dependenciesDone board = all (`Set.member` completed) . dependencies
+-- Only try IDs up to the first free one, including gaps left by removals.
+nextTaskId :: Board -> Maybe TaskId
+nextTaskId board = find (`notElem` used) [1..]
     where
-        completed = Set.fromList (map taskId (tasksByStatus Done board))
+        used = map taskId board
 
--- Checking every completed task also covers indirect dependencies.
+validTitle :: String -> Bool
+validTitle name = not (all isSpace name || any isControl name)
+
+-- Dates are compared as strings, so require a real date in this exact format.
+validDate :: String -> Bool
+validDate date =
+    case parseTimeM False defaultTimeLocale "%Y-%m-%d" date :: Maybe Day of
+        Just day -> length date == 10 && show day == date
+        Nothing -> False
+
+dependenciesDone :: Board -> Task -> Bool
+dependenciesDone board = all (`elem` completed) . dependencies
+    where
+        completed = map taskId (tasksByStatus Done board)
+
+-- A Todo task may be blocked. Doing and Done require finished dependencies.
 validateCompletion :: Board -> Either String ()
 validateCompletion board =
-    case find (not . dependenciesDone board) (tasksByStatus Done board) of
+    case find blocked board of
         Nothing -> Right ()
         Just task -> Left ("Task " ++ show (taskId task) ++ " has incomplete or missing dependencies")
+    where
+        blocked task = status task /= Todo && not (dependenciesDone board task)
 
 validateBoard :: Board -> Either String ()
-validateBoard board = do
-    validateDependencies board
-    validateCompletion board
+validateBoard board
+    | any (not . validTitle . title) board = Left "Invalid task title"
+    | any (not . maybe True validDate . deadline) board = Left "Invalid deadline"
+    | otherwise = do
+        validateDependencies board
+        validateCompletion board
+
+checkedBoard :: Board -> Either String Board
+checkedBoard board = do
+    validateBoard board
+    return board
 
 addTask :: Task -> Board -> Either String Board
-addTask task board = updated <$ validateBoard updated
-    where
-        updated = board ++ [task]
+addTask task board = checkedBoard (board ++ [task])
 
--- Remove a task only if no remaining task depends on it.
 removeTask :: TaskId -> Board -> Either String Board
 removeTask target board
-    | isNothing (findTask target board) =
-        Left ("No task exists with ID " ++ show target)
+    | findTask target board == Nothing = Left ("No task exists with ID " ++ show target)
     | any (elem target . dependencies) remaining =
         Left ("Task " ++ show target ++ " is still required by other tasks")
     | otherwise = Right remaining
     where
         remaining = filter ((/= target) . taskId) board
 
--- Reopen completed dependants first, so no other task changes implicitly.
-updateTaskStatus :: TaskId -> Status -> Board -> Either String Board
-updateTaskStatus target newStatus board
-    | isNothing (findTask target board) =
-        Left ("No task exists with ID " ++ show target)
-    | newStatus /= Done
-    , Just dependent <- find (elem target . dependencies) (tasksByStatus Done board) =
-        Left ("Reopen task " ++ show (taskId dependent) ++ " before task " ++ show target)
-    | otherwise = updated <$ validateCompletion updated
+-- An edit keeps the ID and the position of the task on the board.
+updateTask :: TaskId -> Task -> Board -> Either String Board
+updateTask target edited board
+    | target /= taskId edited = Left "A task's ID cannot change"
+    | findTask target board == Nothing = Left ("No task exists with ID " ++ show target)
+    | otherwise = checkedBoard (map replace board)
     where
-        updated = map update board
-
-        update :: Task -> Task
-        update task
-            | taskId task == target = task { status = newStatus }
+        replace task
+            | taskId task == target = edited
             | otherwise = task
+
+updateTaskStatus :: TaskId -> Status -> Board -> Either String Board
+updateTaskStatus target newStatus board =
+    case findTask target board of
+        Nothing -> Left ("No task exists with ID " ++ show target)
+        Just task
+            | newStatus /= Done, Just other <- find needsTarget board ->
+                Left ("Move task " ++ show (taskId other) ++ " to Todo before reopening task " ++ show target)
+            | otherwise -> updateTask target (task { status = newStatus }) board
+    where
+        needsTarget task = status task /= Todo && target `elem` dependencies task
+
+-- Completed tasks are already satisfied. Within each group, prefer High priority.
+executionOrder :: Board -> Either String [Task]
+executionOrder board = do
+    validateBoard board
+    return (orderTasks (sortBy higherFirst (openTasks board)))
+    where
+        higherFirst a b = compare (priority b) (priority a)
+
+tasksByDeadline :: Maybe String -> Board -> [Task]
+tasksByDeadline selected = filter ((== selected) . deadline)
+
+searchTitle :: String -> Board -> [Task]
+searchTitle text = filter (isInfixOf (map toLower text) . map toLower . title)
 
 tasksByStatus :: Status -> Board -> [Task]
 tasksByStatus selected = filter ((== selected) . status)

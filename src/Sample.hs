@@ -119,3 +119,11 @@ expectedTree =
                 ]
             ]
         ]
+
+-- Each task depends on the previous two when they exist. Many paths share
+-- the same tasks, so visiting every path separately becomes expensive.
+sharedBoard :: Int -> Board
+sharedBoard n =
+    [ task7 { taskId = i, dependencies = [max 1 (i - 2) .. i - 1] }
+    | i <- [1 .. n]
+    ]

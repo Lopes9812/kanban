@@ -1,89 +1,87 @@
 module Dependencies
-    ( validateDependencies, hasCycle, transitiveDependencies
-    , buildDependencyTree, treeDepth
+    ( findTask, directDependencies, transitiveDependencies
+    , validateDependencies, hasCycle, topologicalOrder, orderTasks
+    , buildDependencyTree, foldTree, treeDepth
     ) where
 
+import Data.List (find, nub, partition)
 import Model
-import Control.Monad (foldM)
-import Data.List (foldl')
-import Data.Maybe (isNothing)
-import qualified Data.IntMap.Strict as Map
-import qualified Data.IntSet as Set
-import qualified Data.Sequence as Seq
 
-type TaskIndex = Map.IntMap Task
-type Traversal = (Set.IntSet, [Task])
+findTask :: TaskId -> Board -> Maybe Task
+findTask target = find ((== target) . taskId)
 
-indexTasks :: Board -> TaskIndex
-indexTasks = foldr (\task -> Map.insert (taskId task) task) Map.empty
+directDependencies :: TaskId -> Board -> [TaskId]
+directDependencies target board =
+    case findTask target board of
+        Nothing -> []
+        Just task -> dependencies task
+
+-- The list of pending IDs works as a queue. Shared tasks are visited once.
+transitiveDependencies :: TaskId -> Board -> [TaskId]
+transitiveDependencies target board = walk [] (directDependencies target board)
+    where
+        walk seen [] = seen
+        walk seen (current:rest)
+            | current == target || current `elem` seen = walk seen rest
+            | otherwise = walk (current : seen) (rest ++ directDependencies current board)
 
 validateDependencies :: Board -> Either String ()
-validateDependencies board
-    | Map.size tasks /= length board =
-        Left "Board contains duplicate task IDs"
-    | any (\task -> taskId task `elem` dependencies task) board =
-        Left "A task cannot depend on itself"
-    | any (`Map.notMember` tasks) (concatMap dependencies board) =
+validateDependencies board = do
+    _ <- topologicalOrder board
+    return ()
+
+topologicalOrder :: Board -> Either String [Task]
+topologicalOrder board
+    | any (<= 0) ids = Left "Task IDs must be positive"
+    | hasDuplicates ids = Left "Board contains duplicate task IDs"
+    | any (hasDuplicates . dependencies) board = Left "Repeated dependency"
+    | any (\t -> taskId t `elem` dependencies t) board = Left "A task cannot depend on itself"
+    | any (`notElem` ids) (concatMap dependencies board) =
         Left "Board contains a non-existing dependency"
-    | containsCycle tasks =
-        Left "Board contains a dependency cycle"
-    | otherwise = Right ()
+    | length ordered < length board = Left "Board contains a dependency cycle"
+    | otherwise = Right ordered
     where
-        tasks = indexTasks board
+        ordered = orderTasks board
+        ids = map taskId board
+        hasDuplicates xs = length xs /= length (nub xs)
 
--- Keep the original reverse breadth-first order, listing each ID only once.
-transitiveDependencies :: TaskId -> Board -> [TaskId]
-transitiveDependencies target board =
-    walk (Set.singleton target) (Seq.fromList (deps target)) []
+-- Keep a separate list of pending IDs so the original tasks never change.
+-- Only links inside this board matter here. A plan omits completed tasks.
+orderTasks :: Board -> [Task]
+orderTasks board = schedule [(t, pending t) | t <- board]
     where
-        tasks = indexTasks board
+        ids = map taskId board
+        pending task = filter (`elem` ids) (dependencies task)
 
-        deps :: TaskId -> [TaskId]
-        deps current = maybe [] dependencies (Map.lookup current tasks)
-
-        walk :: Set.IntSet -> Seq.Seq TaskId -> [TaskId] -> [TaskId]
-        walk _ Seq.Empty result = result
-        walk seen (current Seq.:<| rest) result
-            | Set.member current seen = walk seen rest result
-            | otherwise = walk (Set.insert current seen) pending (current : result)
+        schedule :: [(Task, [TaskId])] -> [Task]
+        schedule remaining
+            | null ready = []
+            | otherwise = ready ++ schedule (map removeReady waiting)
             where
-                pending = foldl' (Seq.|>) rest (deps current)
+                (free, waiting) = partition (null . snd) remaining
+                ready = map fst free
+                done = map taskId ready
+                removeReady (task, deps) = (task, filter (`notElem` done) deps)
 
 hasCycle :: Board -> Bool
-hasCycle = containsCycle . indexTasks
+hasCycle board = length (orderTasks board) < length board
 
-containsCycle :: TaskIndex -> Bool
-containsCycle tasks = isNothing (dependencyOrder tasks (Map.keys tasks))
-
--- Visit dependencies before their parent. Only a repeat on the current path
--- is a cycle. A finished task can be shared by several branches.
-dependencyOrder :: TaskIndex -> [TaskId] -> Maybe [Task]
-dependencyOrder tasks roots = do
-    (_, order) <- foldM (visit Set.empty) (Set.empty, []) roots
-    return (reverse order)
-    where
-        visit :: Set.IntSet -> Traversal -> TaskId -> Maybe Traversal
-        visit path result@(done, _) current
-            | Set.member current path = Nothing
-            | Set.member current done = Just result
-            | Just task <- Map.lookup current tasks = do
-                let visitChild = visit (Set.insert current path)
-                (seen, order) <- foldM visitChild result (dependencies task)
-                return (Set.insert current seen, task : order)
-            | otherwise = Just result  -- Missing IDs are checked separately.
-
--- Build each reachable subtree once. A missing root or child gives Nothing.
+-- Build children before parents. A shared subtree can be looked up again.
 buildDependencyTree :: TaskId -> Board -> Maybe DependencyTree
-buildDependencyTree target board = do
-    ordered <- dependencyOrder (indexTasks board) [target]
-    trees <- foldM addTree Map.empty ordered
-    Map.lookup target trees
+buildDependencyTree target board = build [] (orderTasks branch)
     where
-        addTree :: Map.IntMap DependencyTree -> Task -> Maybe (Map.IntMap DependencyTree)
-        addTree trees task = do
-            children <- traverse (`Map.lookup` trees) (dependencies task)
-            return (Map.insert (taskId task) (Node task children) trees)
+        wanted = target : transitiveDependencies target board
+        branch = filter (\task -> taskId task `elem` wanted) board
 
--- A leaf has depth one.
+        build trees [] = lookup target trees
+        build trees (task:rest) = do
+            children <- mapM (`lookup` trees) (dependencies task)
+            let tree = Node task children
+            build ((taskId task, tree) : trees) rest
+
+foldTree :: (Task -> [a] -> a) -> DependencyTree -> a
+foldTree combine (Node task children) = combine task (map (foldTree combine) children)
+
+-- The zero makes a leaf have depth one.
 treeDepth :: DependencyTree -> Int
-treeDepth (Node _ children) = 1 + foldr (max . treeDepth) 0 children
+treeDepth = foldTree (\_ depths -> 1 + maximum (0 : depths))

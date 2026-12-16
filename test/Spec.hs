@@ -3,6 +3,11 @@ module Main where
 import Domain
 import Model
 import Sample
+import Parsing
+import Persistence
+import Data.Either (isLeft)
+import System.Directory (removeFile)
+import System.IO (hClose, openTempFile)
 import Control.Monad (when)
 import Data.List (sort)
 import Data.Maybe (isJust)
@@ -42,14 +47,6 @@ taskClosingCycle = task7 { taskId = 21, dependencies = [20] }
 boardWithTask3Done :: Board
 boardWithTask3Done =
     [ task1, task2, task3 { status = Done }, task4, task5, task6 ]
-
--- Each task depends on the previous two when they exist. Many paths share
--- the same tasks, so visiting every path separately becomes expensive.
-sharedBoard :: Int -> Board
-sharedBoard n =
-    [ task7 { taskId = i, dependencies = [max 1 (i - 2) .. i - 1] }
-    | i <- [1 .. n]
-    ]
 
 findTaskTests :: [TestResult]
 findTaskTests =
@@ -170,26 +167,33 @@ updateStatusTests =
         "Task 4 has incomplete or missing dependencies"
         (updateTaskStatus 4 Done exampleBoard)
     , assertError "rejects Done when a dependency is missing"
-        "Task 7 has incomplete or missing dependencies"
+        "Board contains a non-existing dependency"
         (updateTaskStatus 7 Done [taskWithMissingDependency])
     , assertError "rejects Done while only some dependencies are Done"
         "Task 6 has incomplete or missing dependencies"
         (updateTaskStatus 5 Done exampleBoard >>= updateTaskStatus 6 Done)
     , assertError "cannot reopen a dependency of a completed task as Todo"
-        "Reopen task 2 before task 1" (updateTaskStatus 1 Todo exampleBoard)
+        "Move task 2 to Todo before reopening task 1" (updateTaskStatus 1 Todo exampleBoard)
     , assertError "cannot reopen a dependency of a completed task as Doing"
-        "Reopen task 2 before task 1" (updateTaskStatus 1 Doing exampleBoard)
+        "Move task 2 to Todo before reopening task 1" (updateTaskStatus 1 Doing exampleBoard)
     , assertEqual "keeping a required task Done is allowed"
         (Right exampleBoard) (updateTaskStatus 1 Done exampleBoard)
-    , assertEqual "can reopen a task when only unfinished tasks depend on it"
-        (Right [task1, task2 { status = Doing }, task3, task4, task5, task6])
+    , assertError "cannot start a task with unfinished dependencies"
+        "Task 4 has incomplete or missing dependencies"
+        (updateTaskStatus 4 Doing exampleBoard)
+    , assertEqual "can start a task once its dependencies are complete"
+        (Right (Just (task4 { status = Doing })))
+        (fmap (findTask 4) (updateTaskStatus 4 Doing boardWithTask3Done))
+    , assertError "cannot reopen a task needed by a task in progress"
+        "Move task 3 to Todo before reopening task 2"
         (updateTaskStatus 2 Doing exampleBoard)
-    , assertEqual "reopening task 2 blocks task 3 again"
+    , assertEqual "moving task 3 back to Todo allows task 2 to reopen"
         (Right [3, 4, 6])
-        (fmap (map taskId . blockedTasks) (updateTaskStatus 2 Doing exampleBoard))
+        (fmap (map taskId . blockedTasks)
+            (updateTaskStatus 3 Todo exampleBoard >>= updateTaskStatus 2 Doing))
     , assertEqual "can reopen a chain in reverse dependency order"
-        (Right [task1 { status = Todo }, task2 { status = Doing }])
-        (updateTaskStatus 2 Doing [task1, task2] >>= updateTaskStatus 1 Todo)
+        (Right [task1 { status = Todo }, task2 { status = Todo }])
+        (updateTaskStatus 2 Todo [task1, task2] >>= updateTaskStatus 1 Todo)
     , assertError "rejects an unknown task ID"
         "No task exists with ID 99"
         (updateTaskStatus 99 Done exampleBoard)
@@ -312,10 +316,133 @@ pipelineTests =
     where
         mixedPriorities =
             [ task1, task2, task3
-            , task5 { priority = High, dependencies = [3] }
+            , task5 { status = Todo, priority = High, dependencies = [3] }
             , task4, task6
             , task7 { priority = Low, dependencies = [3] }
             ]
+
+editTests :: [TestResult]
+editTests =
+    [ assertEqual "IDs start at one" (Just 1) (nextTaskId [])
+    , assertEqual "reuse a gap in an unsorted board" (Just 2) (nextTaskId [task3, task1])
+    , assertEqual "edit keeps the position and changes only the chosen task"
+        (Right [task1, edited, task3]) (updateTask 2 edited [task1, task2, task3])
+    , assertError "cannot change an ID" "A task's ID cannot change"
+        (updateTask 1 task2 exampleBoard)
+    , assertError "cannot edit an absent task" "No task exists with ID 7"
+        (updateTask 7 task7 exampleBoard)
+    , assertEqual "add a dependency" (Right (exampleBoard ++ [linked]))
+        (updateTask 7 linked (exampleBoard ++ [task7]))
+    , assertEqual "remove dependencies" (Right (exampleBoard ++ [task7]))
+        (updateTask 7 task7 (exampleBoard ++ [linked]))
+    , assertError "an edit cannot introduce an indirect cycle"
+        "Board contains a dependency cycle"
+        (updateTask 3 (task3 { dependencies = [6] }) exampleBoard)
+    , assertError "cannot block a task in progress by editing it"
+        "Task 5 has incomplete or missing dependencies"
+        (updateTask 5 (task5 { dependencies = [4] }) exampleBoard)
+    , assertError "reject repeated edges" "Repeated dependency"
+        (addTask (task7 { dependencies = [1,1] }) exampleBoard)
+    , assertError "reject negative IDs" "Task IDs must be positive"
+        (addTask (task7 { taskId = -1 }) [])
+    , assertError "reject blank titles" "Invalid task title" (addTask (task7 { title = " " }) [])
+    , assertError "reject dates outside the calendar" "Invalid deadline"
+        (addTask (task7 { deadline = Just "2026-02-29" }) [])
+    , assertEqual "search is case insensitive" [task4, task3]
+        (searchTitle "FEAT" [task4, task1, task3])
+    , assertEqual "filter by deadline" [task3] (tasksByDeadline (deadline task3) exampleBoard)
+    , assertEqual "find tasks without a date" [task5] (tasksByDeadline Nothing exampleBoard)
+    ]
+    where
+        edited = task2 { title = "New data", deadline = Nothing, priority = Low }
+        linked = task7 { dependencies = [4,5] }
+
+orderTests :: [TestResult]
+orderTests =
+    [ assertEqual "topological order works even if children are listed last"
+        (Right [task1, task2, task3, task4]) (topologicalOrder [task4, task3, task2, task1])
+    , assertEqual "empty plan" (Right []) (executionOrder [])
+    , assertEqual "finished tasks are not planned again" (Right []) (executionOrder [task2,task1])
+    , assertEqual "show original tasks, including links to finished tasks"
+        (Right [task3, task5, task4, task6]) (executionOrder exampleBoard)
+    , assertEqual "priority breaks ties within a group of ready tasks"
+        (Right [task3, task7, task5, task4, task6]) (executionOrder (exampleBoard ++ [task7]))
+    , assertEqual "a high priority cannot skip a prerequisite"
+        (Right [task5, urgent]) (executionOrder [urgent, task5, task1])
+    , assertError "never return a partial plan after a cycle"
+        "Board contains a dependency cycle" (executionOrder (task7 : boardWithCycle))
+    , assertError "a missing dependency cannot be scheduled"
+        "Board contains a non-existing dependency" (topologicalOrder [taskWithMissingDependency])
+    , assertEqual "fold counts the nodes in the example chain"
+        (4 :: Int) (foldTree (\_ sizes -> 1 + sum sizes) expectedTree)
+    ]
+    where
+        urgent = task7 { priority = High, dependencies = [5] }
+
+parsingTests :: [TestResult]
+parsingTests =
+    [ assertEqual "empty file" (Right []) (parseBoard "")
+    , assertEqual "save and parse a complete board"
+        (Right exampleBoard) (parseBoard (boardToCSV exampleBoard))
+    , assertEqual "quote commas, quotes, accents and pipes"
+        "7,\"Revisão, \"\"A\"\" | B\",Todo,Medium,,\n" (boardToCSV [quoted])
+    , assertEqual "preserve a quoted title" (Right [quoted]) (parseBoard (boardToCSV [quoted]))
+    , assertEqual "later rows may define earlier dependencies"
+        (Right [task2, task1]) (parseBoard (boardToCSV [task2, task1]))
+    , assertEqual "Windows lines and leap day" (Right [leap])
+        (parseBoard "7,Create tests,Todo,Medium,2028-02-29,\r\n")
+    , assertEqual "legacy demo fields" (Right [task7])
+        (parseBoard "7|Create tests|Todo|Medium|-|")
+    , assertError "bad date points to the right line" "Line 2: Invalid date (use YYYY-MM-DD)"
+        (parseBoard "1,A,Todo,Low,,\n2,B,Todo,High,2026-02-29,1")
+    , assertError "reject an incomplete row" "Line 1: Expected six fields"
+        (parseBoard "1,Item,Todo,High,")
+    , assertError "reject a blank title" "Line 1: Invalid task title" (parseBoard "1, ,Done,Low,,")
+    , assertError "reject an unknown status" "Line 1: Expected Todo, Doing or Done"
+        (parseBoard "1,X,Waiting,Low,,")
+    , assertError "reject an unknown priority" "Line 1: Expected Low, Medium or High"
+        (parseBoard "1,X,Todo,Urgent,,")
+    , assertError "reject an unfinished quote" "Line 1: Unclosed quote"
+        (parseBoard "1,\"Test,Todo,Low,,")
+    , assertError "reject characters after the closing quote"
+        "Line 1: Expected a comma after the closing quote" (parseBoard "1,\"X\"Y,Todo,Low,,")
+    , assertError "reject a non-numeric dependency" "Line 1: Expected a positive ID"
+        (parseBoard "1,X,Todo,High,,2 a")
+    , assertError "reject empty dependency IDs in the demo format" "Line 1: Empty dependency ID"
+        (parseBoard "1|X|Todo|High|-|2,,3")
+    , assertError "reject a zero ID" "Expected a positive ID" (parseId "0")
+    , assertError "reject overflow" "Expected a positive ID"
+        (parseId (show (toInteger (maxBound :: Int) + 1)))
+    , assertError "reject a cycle across rows" "Board contains a dependency cycle"
+        (parseBoard "1,A,Todo,Low,,2\n2,B,Todo,Medium,,1")
+    , assertError "check status rules during loading" "Task 2 has incomplete or missing dependencies"
+        (parseBoard "1,A,Todo,Low,,\n2,B,Doing,Medium,,1")
+    ]
+    where
+        quoted = task7 { title = "Revisão, \"A\" | B" }
+        leap = task7 { deadline = Just "2028-02-29" }
+
+-- Use a temporary file so running the tests never changes the sample data.
+fileTests :: IO [TestResult]
+fileTests = do
+    demo <- loadBoard "data/demo.txt"
+    (path, handle) <- openTempFile "." "haskban-test.csv"
+    hClose handle
+    let board = exampleBoard ++ [task7 { title = "Revisão, versão final" }]
+    saved <- saveBoard path board
+    loaded <- loadBoard path
+    invalid <- saveBoard path boardWithCycle
+    preserved <- loadBoard path
+    removeFile path
+    missing <- loadBoard path
+    return
+        [ assertEqual "load the demonstration board" (Right [1..10]) (fmap (map taskId) demo)
+        , assertEqual "write the board" (Right ()) saved
+        , assertEqual "read back the exact tasks" (Right board) loaded
+        , assertError "reject invalid data before writing" "Board contains a dependency cycle" invalid
+        , assertEqual "failed validation preserves the file" (Right board) preserved
+        , assertEqual "missing file returns an error" True (isLeft missing)
+        ]
 
 suites :: [(String, [TestResult])]
 suites =
@@ -330,6 +457,9 @@ suites =
     , ("overdueTasks", overdueTasksTests)
     , ("Statistics", statisticsTests)
     , ("Pipelines", pipelineTests)
+    , ("Editing and searching", editTests)
+    , ("Execution order", orderTests)
+    , ("Parsing", parsingTests)
     ]
 
 printResult :: TestResult -> IO ()
@@ -346,8 +476,10 @@ printSuite (name, results) = do
 
 main :: IO ()
 main = do
-    mapM_ printSuite suites
-    let results = concatMap snd suites
+    files <- fileTests
+    let allSuites = suites ++ [("File operations", files)]
+    mapM_ printSuite allSuites
+    let results = concatMap snd allSuites
         failures = length (filter (not . passed) results)
     putStrLn ""
     putStrLn (show (length results - failures) ++ " passed, "

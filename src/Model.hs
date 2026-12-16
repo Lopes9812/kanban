@@ -9,7 +9,15 @@ data Status = Todo | Doing | Done
 
 -- Priority assigned to a task
 data Priority = Low | Medium | High
-    deriving (Eq, Ord, Show)
+    deriving (Eq, Show)
+
+instance Ord Priority where
+    compare a b = compare (rank a) (rank b)
+        where
+            rank :: Priority -> Int
+            rank Low = 1
+            rank Medium = 2
+            rank High = 3
 
 -- Data that describes a task
 data Task = Task

@@ -6,15 +6,14 @@
 module Main where
 
 import Control.Monad (when)
+import Data.List (isInfixOf)
 import System.Exit (exitFailure)
 
 import Model
 import Reports
 import Sample
 
--- ============================================================
 -- Test helpers
--- ============================================================
 
 data TestResult = TestResult
     { testName :: String
@@ -31,9 +30,7 @@ assertText name expected actual =
 assertTrue :: String -> Bool -> TestResult
 assertTrue name condition = TestResult name condition "the condition is false"
 
--- ============================================================
 -- Data used by the tests
--- ============================================================
 
 today :: String
 today = "2026-11-16"
@@ -64,11 +61,11 @@ allRenders =
     , ("renderDependencies", renderDependencies 6 exampleBoard)
     , ("renderDependencyTree", renderDependencyTree expectedTree)
     , ("renderStatistics", renderStatistics today exampleBoard)
+    , ("renderPlan", renderPlan Nothing exampleBoard)
+    , ("renderReport", renderReport today exampleBoard)
     ]
 
--- ============================================================
 -- Tasks
--- ============================================================
 
 taskTests :: [TestResult]
 taskTests =
@@ -91,9 +88,7 @@ taskTests =
     , assertText "renders an empty list (edge case)" "(none)" (renderTasks [])
     ]
 
--- ============================================================
 -- The board and filtered views
--- ============================================================
 
 boardTests :: [TestResult]
 boardTests =
@@ -148,9 +143,7 @@ filterTests =
         (renderByPriority Low [])
     ]
 
--- ============================================================
 -- Ready, blocked and overdue tasks
--- ============================================================
 
 readyBlockedTests :: [TestResult]
 readyBlockedTests =
@@ -197,9 +190,7 @@ overdueTests =
         (renderOverdue "2099-01-01" [taskWithNothing])
     ]
 
--- ============================================================
 -- Dependencies
--- ============================================================
 
 dependencyTests :: [TestResult]
 dependencyTests =
@@ -232,6 +223,8 @@ dependencyTests =
         ++ "Dependency tree (depth 1):\n"
         ++ "  #1 Plan the project [Done]")
         (renderDependencies 1 exampleBoard)
+    , assertTrue "a board with many overlapping paths has a bounded preview"
+        ("Dependency tree (first 200 lines)" `isInfixOf` renderDependencies 100 (sharedBoard 100))
     , assertText "an unknown task (error case)"
         "Task 99 not found"
         (renderDependencies 99 exampleBoard)
@@ -277,9 +270,7 @@ treeTests =
             , Node task2 [ Node task1 [] ] ]))
     ]
 
--- ============================================================
 -- Statistics
--- ============================================================
 
 statisticsTests :: [TestResult]
 statisticsTests =
@@ -313,9 +304,7 @@ statisticsTests =
         (renderStatistics "2026-01-01" exampleBoard)
     ]
 
--- ============================================================
 -- Properties shared by all the render functions
--- ============================================================
 
 formatTests :: [TestResult]
 formatTests =
@@ -326,9 +315,28 @@ formatTests =
             assertTrue (name ++ " does not end with a newline")
                 (not (null text) && last text /= '\n')
 
--- ============================================================
--- Running the tests
--- ============================================================
+-- Plan and summary
+
+planTests :: [TestResult]
+planTests =
+    [ assertText "preview keeps the first two tasks"
+        ("Ready now (2)\n"
+         ++ "  #3 Implement the features (Doing, High), due 2026-11-15, depends on: 2\n"
+         ++ "  #5 Prepare the documentation (Doing, Low), no deadline, depends on: 1\n\n"
+         ++ "After dependencies (0)\n  (none)")
+        (renderPlan (Just 2) exampleBoard)
+    , assertText "display an empty plan when everything is done"
+        "Ready now (0)\n  (none)\n\nAfter dependencies (0)\n  (none)"
+        (renderPlan Nothing doneBoard)
+    , assertText "a cycle cannot be presented as an execution order"
+        "Error: Board contains a dependency cycle" (renderPlan Nothing boardWithCycle)
+    , assertTrue "summary includes the date, board, statistics, plan and deadlines"
+        (all (`isInfixOf` summary)
+            ["Kanban board - 2026-11-16", "Todo (2)", "Completion: 33.3%", "Ready now (2)",
+             "After dependencies (2)", "Overdue tasks (open and past their deadline) (1)"])
+    ]
+    where
+        summary = renderReport today exampleBoard
 
 suites :: [(String, [TestResult])]
 suites =
@@ -341,6 +349,7 @@ suites =
     , ("Dependency tree", treeTests)
     , ("Statistics", statisticsTests)
     , ("Format", formatTests)
+    , ("Plan and summary", planTests)
     ]
 
 printResult :: TestResult -> IO ()
