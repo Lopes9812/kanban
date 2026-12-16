@@ -20,6 +20,7 @@ directDependencies target board =
 transitiveDependencies :: TaskId -> Board -> [TaskId]
 transitiveDependencies target board = walk [] (directDependencies target board)
     where
+        walk :: [TaskId] -> [TaskId] -> [TaskId]
         walk seen [] = seen
         walk seen (current:rest)
             | current == target || current `elem` seen = walk seen rest
@@ -43,6 +44,7 @@ topologicalOrder board
     where
         ordered = orderTasks board
         ids = map taskId board
+        hasDuplicates :: Eq a => [a] -> Bool
         hasDuplicates xs = length xs /= length (nub xs)
 
 -- Keep a separate list of pending IDs so the original tasks never change.
@@ -51,6 +53,7 @@ orderTasks :: Board -> [Task]
 orderTasks board = schedule [(t, pending t) | t <- board]
     where
         ids = map taskId board
+        pending :: Task -> [TaskId]
         pending task = filter (`elem` ids) (dependencies task)
 
         schedule :: [(Task, [TaskId])] -> [Task]
@@ -61,6 +64,7 @@ orderTasks board = schedule [(t, pending t) | t <- board]
                 (free, waiting) = partition (null . snd) remaining
                 ready = map fst free
                 done = map taskId ready
+                removeReady :: (Task, [TaskId]) -> (Task, [TaskId])
                 removeReady (task, deps) = (task, filter (`notElem` done) deps)
 
 hasCycle :: Board -> Bool
@@ -73,6 +77,7 @@ buildDependencyTree target board = build [] (orderTasks branch)
         wanted = target : transitiveDependencies target board
         branch = filter (\task -> taskId task `elem` wanted) board
 
+        build :: [(TaskId, DependencyTree)] -> [Task] -> Maybe DependencyTree
         build trees [] = lookup target trees
         build trees (task:rest) = do
             children <- mapM (`lookup` trees) (dependencies task)

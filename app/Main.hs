@@ -104,13 +104,16 @@ menuLoop board modified = do
             if confirmed then menuLoop [] False else again
         _ -> display "Invalid option"
     where
+        again :: IO ()
         again = menuLoop board modified
 
+        display :: String -> IO ()
         display text = do
             putStrLn text
             again
 
         -- Only a successful change can replace the current board.
+        apply :: String -> Either String Board -> IO ()
         apply message result =
             case result of
                 Left err -> display ("Error: " ++ err)
@@ -120,6 +123,7 @@ menuLoop board modified = do
                         putStrLn message
                         menuLoop updated True
 
+        withTask :: (Task -> IO ()) -> IO ()
         withTask action = do
             input <- prompt "Task ID: "
             case parseId input of
@@ -130,6 +134,7 @@ menuLoop board modified = do
                         Just task -> action task
 
         -- Exporting a text summary does not save the editable board.
+        save :: (FilePath -> IO (Either String ())) -> IO () -> IO ()
         save writeData onSuccess = do
             path <- prompt "File path: "
             exists <- doesFileExist path
@@ -215,6 +220,7 @@ editTask task = do
     deps <- ask dependenciesPrompt (parseDependencyInput (dependencies task))
     return task { title = name, priority = level, deadline = date, dependencies = deps }
     where
+        keep :: a -> (String -> Either String a) -> String -> Either String a
         keep old _ "" = Right old
         keep _ parse input = parse input
 
@@ -225,6 +231,7 @@ confirmDiscard True = readYesNo "Discard unsaved changes? (y/n): "
 readYesNo :: String -> IO Bool
 readYesNo message = ask message parseAnswer
     where
+        parseAnswer :: String -> Either String Bool
         parseAnswer answer =
             case map toLower answer of
                 "y" -> Right True

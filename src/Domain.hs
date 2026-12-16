@@ -43,6 +43,7 @@ validateCompletion board =
         Nothing -> Right ()
         Just task -> Left ("Task " ++ show (taskId task) ++ " has incomplete or missing dependencies")
     where
+        blocked :: Task -> Bool
         blocked task = status task /= Todo && not (dependenciesDone board task)
 
 validateBoard :: Board -> Either String ()
@@ -77,6 +78,7 @@ updateTask target edited board
     | findTask target board == Nothing = Left ("No task exists with ID " ++ show target)
     | otherwise = checkedBoard (map replace board)
     where
+        replace :: Task -> Task
         replace task
             | taskId task == target = edited
             | otherwise = task
@@ -90,6 +92,7 @@ updateTaskStatus target newStatus board =
                 Left ("Move task " ++ show (taskId other) ++ " to Todo before reopening task " ++ show target)
             | otherwise -> updateTask target (task { status = newStatus }) board
     where
+        needsTarget :: Task -> Bool
         needsTarget task = status task /= Todo && target `elem` dependencies task
 
 -- Completed tasks are already satisfied. Within each group, prefer High priority.
@@ -98,6 +101,7 @@ executionOrder board = do
     validateBoard board
     return (orderTasks (sortBy higherFirst (openTasks board)))
     where
+        higherFirst :: Task -> Task -> Ordering
         higherFirst a b = compare (priority b) (priority a)
 
 tasksByDeadline :: Maybe String -> Board -> [Task]

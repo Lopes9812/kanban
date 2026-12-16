@@ -17,6 +17,7 @@ loadBoard path = do
         Left err -> return (Left (show err))
         Right text -> return (parseBoard text)
     where
+        readText :: Handle -> IO String
         readText handle = do
             hSetEncoding handle utf8_bom
             hGetContents' handle
@@ -36,14 +37,17 @@ saveText path text = do
         Right () -> return (Right ())
     where
         -- Keep the temporary file beside the original so one rename replaces it.
+        openTemp :: IO (FilePath, Handle)
         openTemp = openTempFile (takeDirectory path) "haskban.tmp"
 
+        writeText :: (FilePath, Handle) -> IO ()
         writeText (temp, handle) = do
             hSetEncoding handle utf8
             hPutStr handle text
             hClose handle
             renameFile temp path
 
+        cleanup :: (FilePath, Handle) -> IO ()
         cleanup (temp, handle) = do
             _ <- tryIOError (hClose handle)
             removeFile temp

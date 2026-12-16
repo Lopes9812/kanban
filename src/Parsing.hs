@@ -51,6 +51,7 @@ parseBoard text = do
     checkedBoard tasks
     where
         rows = zip [1 :: Int ..] (lines text)
+        parseLine :: (Int, String) -> Either String Task
         parseLine (n, line) =
             case parseTask (dropWhileEnd (== '\r') line) of
                 Left err -> Left ("Line " ++ show n ++ ": " ++ err)
@@ -82,6 +83,7 @@ demoFields line =
             | otherwise -> Right [number, name, state, level, date, unwords (split ',' ids)]
         _ -> Left "Expected six fields"
     where
+        split :: Eq a => a -> [a] -> [[a]]
         split sep text =
             case break (== sep) text of
                 (first, []) -> [first]
@@ -91,6 +93,7 @@ demoFields line =
 csvFields :: String -> Either String [String]
 csvFields ('"':rest) = quoted [] rest
     where
+        quoted :: String -> String -> Either String [String]
         quoted _ [] = Left "Unclosed quote"
         quoted acc ('"':'"':xs) = quoted ('"' : acc) xs
         quoted acc ('"':xs) = nextField (reverse acc) xs
@@ -111,11 +114,14 @@ nextField _ _ = Left "Expected a comma after the closing quote"
 boardToCSV :: Board -> String
 boardToCSV = unlines . map taskToCSV
     where
+        taskToCSV :: Task -> String
         taskToCSV task = intercalate ","
             [ show (taskId task), quote (title task), show (status task)
             , show (priority task), maybe "" id (deadline task)
             , unwords (map show (dependencies task))
             ]
+        quote :: String -> String
         quote name = "\"" ++ concatMap escape name ++ "\""
+        escape :: Char -> String
         escape '"' = "\"\""
         escape c = [c]

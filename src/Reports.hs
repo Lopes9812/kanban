@@ -45,6 +45,7 @@ renderBoard :: Board -> String
 renderBoard board =
     intercalate "\n\n" (map group [Todo, Doing, Done])
     where
+        group :: Status -> String
         group selected = titled (show selected) (tasksByStatus selected board)
 
 -- A status and a priority both describe a group of tasks in a report.
@@ -132,6 +133,7 @@ renderDependencyTree = joinLines . treeLines
 treeLines :: DependencyTree -> [String]
 treeLines = foldTree nodeLines
     where
+        nodeLines :: Task -> [[String]] -> [String]
         nodeLines task children =
             ("#" ++ show (taskId task) ++ " " ++ title task ++ " [" ++ show (status task) ++ "]")
             : map ("  " ++) (concat children)

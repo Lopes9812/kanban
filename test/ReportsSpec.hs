@@ -302,6 +302,7 @@ formatTests =
     map noTrailingNewline allRenders
     where
         -- putStrLn adds the newline, so the text must not end with one
+        noTrailingNewline :: (String, String) -> TestResult
         noTrailingNewline (name, text) =
             assertTrue (name ++ " does not end with a newline")
                 (not (null text) && last text /= '\n')
