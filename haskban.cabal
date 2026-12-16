@@ -1,0 +1,49 @@
+cabal-version: 2.4
+name:          haskban
+version:       1.0.0
+synopsis:      Terminal Kanban board with task dependencies
+description:   Manage tasks, validate dependencies and save Kanban boards as CSV.
+category:      Education
+maintainer:    https://github.com/Lopes9812/kanban
+build-type:    Simple
+extra-source-files:
+    README.md
+    data/demo.txt
+    docs/Demonstracao.md
+    test/ManualTests.md
+
+source-repository head
+    type:     git
+    location: https://github.com/Lopes9812/kanban.git
+
+common settings
+    default-language: Haskell2010
+    ghc-options:      -Wall
+    build-depends:    base >= 4.15 && < 5
+
+library
+    import:           settings
+    hs-source-dirs:   src
+    exposed-modules:  Model, Domain, Parsing, Persistence, Reports, Sample
+    other-modules:    Dependencies
+    build-depends:    time >= 1.9 && < 2
+
+executable haskban
+    import:           settings
+    hs-source-dirs:   app
+    main-is:          Main.hs
+    build-depends:    haskban, time >= 1.9 && < 2, directory >= 1.3 && < 2
+
+test-suite domain
+    import:           settings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Spec.hs
+    build-depends:    haskban, directory >= 1.3 && < 2
+
+test-suite reports
+    import:           settings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          ReportsSpec.hs
+    build-depends:    haskban
