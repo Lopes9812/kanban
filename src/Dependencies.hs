@@ -50,7 +50,7 @@ topologicalOrder board
 -- Keep a separate list of pending IDs so the original tasks never change.
 -- Only links inside this board matter here. A plan omits completed tasks.
 orderTasks :: Board -> [Task]
-orderTasks board = schedule [(t, pending t) | t <- board]
+orderTasks board = schedule (map (\t -> (t, pending t)) board)
     where
         ids = map taskId board
         pending :: Task -> [TaskId]
