@@ -1,13 +1,10 @@
 module Model where
 
--- Unique identifier for a task
 type TaskId = Int
 
--- Current status of a task on the Kanban board
 data Status = Todo | Doing | Done
     deriving (Eq, Show)
 
--- Priority assigned to a task
 data Priority = Low | Medium | High
     deriving (Eq, Show)
 
@@ -19,7 +16,6 @@ instance Ord Priority where
             rank Medium = 2
             rank High = 3
 
--- Data that describes a task
 data Task = Task
     { taskId       :: TaskId
     , title        :: String
@@ -46,9 +42,7 @@ showDependencies :: [TaskId] -> String
 showDependencies [] = "none"
 showDependencies ids = show ids
 
--- A board is a list of tasks
 type Board = [Task]
 
--- Tree representing a task and its dependencies
 data DependencyTree = Node Task [DependencyTree]
     deriving (Eq, Show)

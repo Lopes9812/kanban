@@ -29,15 +29,10 @@ cabal test all --test-show-details=direct
 The program starts with six sample tasks. Choose **20** for an empty board
 or **14** to load `data/demo.txt`. The latter contains ten website tasks.
 
-1. Choose **12** and enter **8**. Mobile testing needs tasks 4 and 5.
-2. Choose **4**, enter **8** and select **2** (Doing). The board rejects the change.
-3. Use **4** to mark tasks **4** and **5** as **3** (Done), one at a time.
-4. Choose **10** to see that task 8 is ready. It can now move to Doing.
-5. Choose **15** and enter `board.csv`. Start an empty board, load the saved
-   file with **14** and check the result with **1**.
-
-The [presentation notes in Portuguese](docs/Demonstracao.md) include a second
-example, a cycle, and questions about the code.
+Choose **12** and enter **8** to see why mobile testing is blocked. Use
+**4** to mark tasks **4** and **5** as **3** (Done). Option **10** now lists
+task 8 as ready. See the [full example](docs/Demonstracao.md) for the
+execution order, saving and reloading, and a circular dependency.
 
 ## Menu
 

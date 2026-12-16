@@ -15,11 +15,9 @@ import Domain
 joinLines :: [String] -> String
 joinLines = intercalate "\n"
 
--- Two spaces in front of every line of a block
 indentBlock :: String -> String
 indentBlock = joinLines . map ("  " ++) . lines
 
--- A heading with the number of tasks, followed by the indented task lines
 titled :: String -> [Task] -> String
 titled heading tasks =
     heading ++ " (" ++ show (length tasks) ++ ")\n"
@@ -32,8 +30,6 @@ renderIds :: [TaskId] -> String
 renderIds [] = "none"
 renderIds ids = intercalate ", " (map show ids)
 
--- One line per task, for example:
--- #3 Implement the features (Doing, High), due 2026-11-15, depends on: 2
 renderTask :: Task -> String
 renderTask task =
     "#" ++ show (taskId task) ++ " " ++ title task
@@ -45,7 +41,6 @@ renderTasks :: [Task] -> String
 renderTasks [] = "(none)"
 renderTasks tasks = joinLines (map renderTask tasks)
 
--- The board grouped by status: Todo, then Doing, then Done
 renderBoard :: Board -> String
 renderBoard board =
     intercalate "\n\n" (map group [Todo, Doing, Done])
@@ -85,9 +80,7 @@ renderReady = titled "Ready tasks" . readyTasks
 renderBlocked :: Board -> String
 renderBlocked = titled "Blocked tasks" . blockedTasks
 
--- overdueTasks returns every task whose deadline has passed, even if the task
--- is already Done. Two groups keep the difference clear: an open task past its
--- deadline needs attention, a Done task does not.
+-- Keep completed tasks past their date separate from open overdue tasks.
 renderOverdue :: String -> Board -> String
 renderOverdue today board =
     titled "Overdue tasks (open and past their deadline)"
@@ -96,7 +89,6 @@ renderOverdue today board =
     ++ titled "Past their deadline but already Done"
               (overdueTasks today (tasksByStatus Done board))
 
--- A task ID followed by its title, or a note when the task does not exist
 describeId :: Board -> TaskId -> String
 describeId board target =
     "#" ++ show target
@@ -106,7 +98,6 @@ describeIds :: Board -> [TaskId] -> String
 describeIds _ [] = "(none)"
 describeIds board ids = joinLines (map (describeId board) ids)
 
--- Direct dependencies, transitive dependencies and the dependency tree of a task
 renderDependencies :: TaskId -> Board -> String
 renderDependencies target board =
     case findTask target board of
@@ -135,7 +126,6 @@ treePreview tree =
         (shown, _) -> "Dependency tree (first 200 lines):\n"
                       ++ joinLines (map ("  " ++) shown) ++ "\n  ..."
 
--- Indent the lines of each child one level below its parent.
 renderDependencyTree :: DependencyTree -> String
 renderDependencyTree = joinLines . treeLines
 
@@ -146,14 +136,12 @@ treeLines = foldTree nodeLines
             ("#" ++ show (taskId task) ++ " " ++ title task ++ " [" ++ show (status task) ++ "]")
             : map ("  " ++) (concat children)
 
--- Percentage with one decimal place, for example 33.3%
 formatPercent :: Float -> String
 formatPercent = printf "%.1f%%"
 
 renderCounts :: [(String, Int)] -> String
 renderCounts = intercalate ", " . map (\(label, n) -> label ++ " " ++ show n)
 
--- The date is needed to count the overdue tasks
 renderStatistics :: String -> Board -> String
 renderStatistics today board = joinLines
     [ "Tasks: " ++ show total

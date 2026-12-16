@@ -1,8 +1,3 @@
--- Complementary tests for src/Reports.hs.
--- This program is independent from test/Spec.hs: it has its own small
--- helpers and its own main, so it can run without changing the main suite.
---
---     runghc -isrc test/ReportsSpec.hs
 module Main where
 
 import Control.Monad (when)
@@ -34,10 +29,6 @@ assertTrue name condition = TestResult name condition "the condition is false"
 
 today :: String
 today = "2026-11-16"
-
--- Task 7 has no deadline and no dependencies
-taskWithNothing :: Task
-taskWithNothing = task7
 
 -- Depends on task 99, which does not exist
 boardWithMissingDependency :: Board
@@ -80,7 +71,7 @@ taskTests =
         (renderTask task1)
     , assertText "renders a task with neither deadline nor dependencies (edge case)"
         "#7 Create tests (Todo, Medium), no deadline, depends on: none"
-        (renderTask taskWithNothing)
+        (renderTask task7)
     , assertText "renders a list of tasks, one per line"
         (  "#1 Plan the project (Done, High), due 2026-11-10, depends on: none\n"
         ++ "#2 Model the data (Done, High), due 2026-11-12, depends on: 1")
@@ -187,7 +178,7 @@ overdueTests =
     , assertText "tasks without a deadline are never overdue (edge case)"
         (  "Overdue tasks (open and past their deadline) (0)\n  (none)\n\n"
         ++ "Past their deadline but already Done (0)\n  (none)")
-        (renderOverdue "2099-01-01" [taskWithNothing])
+        (renderOverdue "2099-01-01" [task7])
     ]
 
 -- Dependencies
