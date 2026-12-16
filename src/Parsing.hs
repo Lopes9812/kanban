@@ -11,9 +11,16 @@ import Model
 -- Reading as Integer first prevents a large number from wrapping around an Int.
 parseId :: String -> Either String TaskId
 parseId text
-    | all isDigit text, Just n <- readMaybe text, n > 0, n <= toInteger (maxBound :: Int) =
-        Right (fromInteger n)
-    | otherwise = Left "Expected a positive ID"
+    | not (all isDigit text) = invalid
+    | otherwise =
+        case readMaybe text :: Maybe Integer of
+            Nothing -> invalid
+            Just n
+                | n <= 0 || n > toInteger (maxBound :: TaskId) -> invalid
+                | otherwise -> Right (fromInteger n)
+    where
+        invalid :: Either String TaskId
+        invalid = Left "Expected a positive ID"
 
 parseDeadline :: String -> Either String (Maybe String)
 parseDeadline "" = Right Nothing
@@ -23,7 +30,14 @@ parseDeadline date
     | otherwise = Left "Invalid date (use YYYY-MM-DD)"
 
 parseDependencies :: String -> Either String [TaskId]
-parseDependencies = mapM parseId . words
+parseDependencies text = parseIds (words text)
+    where
+        parseIds :: [String] -> Either String [TaskId]
+        parseIds [] = Right []
+        parseIds (first:rest) = do
+            tid <- parseId first
+            others <- parseIds rest
+            return (tid : others)
 
 -- In the menu, blank input keeps the current links and only n clears them.
 parseDependencyInput :: [TaskId] -> String -> Either String [TaskId]
@@ -47,31 +61,35 @@ parsePriority _ = Left "Expected Low, Medium or High"
 -- Read all rows before checking links. A task may refer to a later row.
 parseBoard :: String -> Either String Board
 parseBoard text = do
-    tasks <- mapM parseLine rows
+    tasks <- parseLines 1 (lines text)
     checkedBoard tasks
     where
-        rows = zip [1 :: Int ..] (lines text)
-        parseLine :: (Int, String) -> Either String Task
-        parseLine (n, line) =
+        parseLines :: Int -> [String] -> Either String Board
+        parseLines _ [] = Right []
+        parseLines n (line:rest) =
             case parseTask (dropWhileEnd (== '\r') line) of
                 Left err -> Left ("Line " ++ show n ++ ": " ++ err)
-                Right task -> Right task
+                Right task -> do
+                    others <- parseLines (n + 1) rest
+                    return (task : others)
 
 parseTask :: String -> Either String Task
 parseTask line = do
     fields <- case dropWhile isDigit line of
         '|':_ -> demoFields line
         _ -> csvFields line
-    case fields of
-        [number, name, state, level, date, ids] -> do
-            tid <- parseId number
-            if validTitle name then return () else Left "Invalid task title"
-            st <- parseStatus state
-            pr <- parsePriority level
-            due <- parseDeadline date
-            deps <- parseDependencies ids
-            return (Task tid name st pr due deps)
-        _ -> Left "Expected six fields"
+    parseFields fields
+
+parseFields :: [String] -> Either String Task
+parseFields [number, name, state, level, date, ids] = do
+    tid <- parseId number
+    if not (validTitle name) then Left "Invalid task title" else do
+        taskStatus <- parseStatus state
+        taskPriority <- parsePriority level
+        due <- parseDeadline date
+        deps <- parseDependencies ids
+        return (Task tid name taskStatus taskPriority due deps)
+parseFields _ = Left "Expected six fields"
 
 -- The original demo uses pipes between fields and commas between IDs.
 demoFields :: String -> Either String [String]
@@ -79,11 +97,13 @@ demoFields line =
     case split '|' line of
         [number, name, state, level, date, ids]
             | null ids -> Right [number, name, state, level, date, ""]
-            | any (all isSpace) (split ',' ids) -> Left "Empty dependency ID"
-            | otherwise -> Right [number, name, state, level, date, unwords (split ',' ids)]
+            | any (all isSpace) parts -> Left "Empty dependency ID"
+            | otherwise -> Right [number, name, state, level, date, unwords parts]
+            where
+                parts = split ',' ids
         _ -> Left "Expected six fields"
     where
-        split :: Eq a => a -> [a] -> [[a]]
+        split :: Char -> String -> [String]
         split sep text =
             case break (== sep) text of
                 (first, []) -> [first]
@@ -117,11 +137,17 @@ boardToCSV = unlines . map taskToCSV
         taskToCSV :: Task -> String
         taskToCSV task = intercalate ","
             [ show (taskId task), quote (title task), show (status task)
-            , show (priority task), maybe "" id (deadline task)
+            , show (priority task), date
             , unwords (map show (dependencies task))
             ]
+            where
+                date = case deadline task of
+                    Nothing -> ""
+                    Just day -> day
+
         quote :: String -> String
         quote name = "\"" ++ concatMap escape name ++ "\""
+
         escape :: Char -> String
         escape '"' = "\"\""
         escape c = [c]

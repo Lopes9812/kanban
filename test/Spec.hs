@@ -135,7 +135,12 @@ removeTaskTests =
         (removeTask 6 exampleBoard)
     , assertEqual "removes tasks in the right order"
         (Right [task1, task2, task3, task4])
-        (removeTask 6 exampleBoard >>= removeTask 5)
+        (do withoutSix <- removeTask 6 exampleBoard
+            removeTask 5 withoutSix)
+    , assertEqual "removing the last task leaves an empty board"
+        (Right []) (removeTask 7 [task7])
+    , assertError "removal cannot return a board with an unrelated cycle"
+        "Board contains a dependency cycle" (removeTask 7 (task7 : boardWithCycle))
     , assertError "rejects removing a task used as a dependency"
         "Task 1 is still required by other tasks"
         (removeTask 1 exampleBoard)
@@ -161,8 +166,9 @@ updateStatusTests =
         (Right [task7 { status = Done }]) (updateTaskStatus 7 Done [task7])
     , assertEqual "a task is unblocked after its dependency is Done"
         (Right [1, 2, 3, 4])
-        (fmap (map taskId . tasksByStatus Done)
-            (updateTaskStatus 3 Done exampleBoard >>= updateTaskStatus 4 Done))
+        (do afterThree <- updateTaskStatus 3 Done exampleBoard
+            afterFour <- updateTaskStatus 4 Done afterThree
+            return (map taskId (tasksByStatus Done afterFour)))
     , assertError "rejects Done while a dependency is not Done"
         "Task 4 has incomplete or missing dependencies"
         (updateTaskStatus 4 Done exampleBoard)
@@ -171,7 +177,8 @@ updateStatusTests =
         (updateTaskStatus 7 Done [taskWithMissingDependency])
     , assertError "rejects Done while only some dependencies are Done"
         "Task 6 has incomplete or missing dependencies"
-        (updateTaskStatus 5 Done exampleBoard >>= updateTaskStatus 6 Done)
+        (do afterFive <- updateTaskStatus 5 Done exampleBoard
+            updateTaskStatus 6 Done afterFive)
     , assertError "cannot reopen a dependency of a completed task as Todo"
         "Move task 2 to Todo before reopening task 1" (updateTaskStatus 1 Todo exampleBoard)
     , assertError "cannot reopen a dependency of a completed task as Doing"
@@ -189,11 +196,13 @@ updateStatusTests =
         (updateTaskStatus 2 Doing exampleBoard)
     , assertEqual "moving task 3 back to Todo allows task 2 to reopen"
         (Right [3, 4, 6])
-        (fmap (map taskId . blockedTasks)
-            (updateTaskStatus 3 Todo exampleBoard >>= updateTaskStatus 2 Doing))
+        (do afterThree <- updateTaskStatus 3 Todo exampleBoard
+            afterTwo <- updateTaskStatus 2 Doing afterThree
+            return (map taskId (blockedTasks afterTwo)))
     , assertEqual "can reopen a chain in reverse dependency order"
         (Right [task1 { status = Todo }, task2 { status = Todo }])
-        (updateTaskStatus 2 Todo [task1, task2] >>= updateTaskStatus 1 Todo)
+        (do afterTwo <- updateTaskStatus 2 Todo [task1, task2]
+            updateTaskStatus 1 Todo afterTwo)
     , assertError "rejects an unknown task ID"
         "No task exists with ID 99"
         (updateTaskStatus 99 Done exampleBoard)
@@ -257,6 +266,8 @@ overdueTasksTests :: [TestResult]
 overdueTasksTests =
     [ assertEqual "overdue tasks on 2026-11-16"
         [1, 2, 3] (map taskId (overdueTasks "2026-11-16" exampleBoard))
+    , assertEqual "the open overdue list excludes completed tasks"
+        [3] (map taskId (overdueOpenTasks "2026-11-16" exampleBoard))
     , assertEqual "no task is overdue before every deadline (edge case)"
         [] (map taskId (overdueTasks "2026-01-01" exampleBoard))
     , assertEqual "a task due on the given date is not overdue (edge case)"
@@ -325,6 +336,8 @@ editTests :: [TestResult]
 editTests =
     [ assertEqual "IDs start at one" (Just 1) (nextTaskId [])
     , assertEqual "reuse a gap in an unsorted board" (Just 2) (nextTaskId [task3, task1])
+    , assertEqual "a large ID does not prevent filling the first gap"
+        (Just 2) (nextTaskId [task1, task7 { taskId = maxBound }])
     , assertEqual "edit keeps the position and changes only the chosen task"
         (Right [task1, edited, task3]) (updateTask 2 edited [task1, task2, task3])
     , assertError "cannot change an ID" "A task's ID cannot change"
@@ -367,6 +380,9 @@ orderTests =
         (Right [task3, task5, task4, task6]) (executionOrder exampleBoard)
     , assertEqual "priority breaks ties within a group of ready tasks"
         (Right [task3, task7, task5, task4, task6]) (executionOrder (exampleBoard ++ [task7]))
+    , assertEqual "equal priorities keep board order rather than ID order"
+        (Right [task7, task4 { dependencies = [] }])
+        (executionOrder [task7, task4 { dependencies = [] }])
     , assertEqual "a high priority cannot skip a prerequisite"
         (Right [task5, urgent]) (executionOrder [urgent, task5, task1])
     , assertError "never return a partial plan after a cycle"
@@ -421,6 +437,9 @@ parsingTests =
     , assertEqual "the menu command n is not a dependency ID in a file" True
         (isLeft (parseBoard "1,X,Todo,High,,n"))
     , assertError "reject a zero ID" "Expected a positive ID" (parseId "0")
+    , assertEqual "accept the largest valid ID"
+        (Right maxBound) (parseId (show (maxBound :: TaskId)))
+    , assertError "reject non-decimal notation" "Expected a positive ID" (parseId "0x10")
     , assertError "reject overflow" "Expected a positive ID"
         (parseId (show (toInteger (maxBound :: Int) + 1)))
     , assertError "reject a cycle across rows" "Board contains a dependency cycle"
@@ -436,6 +455,11 @@ parsingTests =
 fileTests :: IO [TestResult]
 fileTests = do
     demo <- loadBoard "data/demo.txt"
+    let demoPlan :: Either String [TaskId]
+        demoPlan = do
+            tasks <- demo
+            plan <- executionOrder tasks
+            return (map taskId plan)
     (path, handle) <- openTempFile "." "haskban-test.csv"
     hClose handle
     let board = exampleBoard ++ [task7 { title = "Revisão, versão final" }]
@@ -450,6 +474,8 @@ fileTests = do
     missing <- loadBoard path
     return
         [ assertEqual "load the demonstration board" (Right [1..10]) (fmap (map taskId) demo)
+        , assertEqual "plan the demo in groups of available tasks"
+            (Right [4,5,6,8,7,10,9]) demoPlan
         , assertEqual "write the board" (Right ()) saved
         , assertEqual "read back the exact tasks" (Right board) loaded
         , assertError "reject invalid data before writing" "Board contains a dependency cycle" invalid

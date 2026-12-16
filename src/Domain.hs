@@ -3,7 +3,7 @@ module Domain
     , validTitle, validDate, validateBoard, checkedBoard, validateCompletion
     , directDependencies, transitiveDependencies, hasCycle, topologicalOrder
     , buildDependencyTree, foldTree, treeDepth, executionOrder
-    , dependenciesDone, openTasks, blockedTasks, readyTasks, overdueTasks
+    , dependenciesDone, openTasks, blockedTasks, readyTasks, overdueTasks, overdueOpenTasks
     , tasksByStatus, tasksByPriority, tasksByDeadline, searchTitle
     , countByStatus, countByPriority, completionRate
     , readyHighPriority, countOverdueByPriority, blockedTasksByPriority
@@ -15,21 +15,26 @@ import Data.Time (Day, defaultTimeLocale, parseTimeM)
 import Dependencies
 import Model
 
--- Only try IDs up to the first free one, including gaps left by removals.
+-- Generate candidates as Integer and convert only the first free ID.
 nextTaskId :: Board -> Maybe TaskId
-nextTaskId board = find (`notElem` used) [1..]
+nextTaskId board =
+    case find (`notElem` used) [1..] of
+        Just n | n <= toInteger (maxBound :: TaskId) -> Just (fromInteger n)
+        _ -> Nothing
     where
-        used = map taskId board
+        used = map (toInteger . taskId) board
 
 validTitle :: String -> Bool
 validTitle name = not (all isSpace name || any isControl name)
 
 -- Dates are compared as strings, so require a real date in this exact format.
 validDate :: String -> Bool
-validDate date =
-    case parseTimeM False defaultTimeLocale "%Y-%m-%d" date :: Maybe Day of
-        Just day -> length date == 10 && show day == date
-        Nothing -> False
+validDate date
+    | length date /= 10 = False
+    | otherwise =
+        case parseTimeM False defaultTimeLocale "%Y-%m-%d" date :: Maybe Day of
+            Nothing -> False
+            Just day -> show day == date
 
 dependenciesDone :: Board -> Task -> Bool
 dependenciesDone board = all (`elem` completed) . dependencies
@@ -48,11 +53,17 @@ validateCompletion board =
 
 validateBoard :: Board -> Either String ()
 validateBoard board
-    | any (not . validTitle . title) board = Left "Invalid task title"
-    | any (not . maybe True validDate . deadline) board = Left "Invalid deadline"
+    | any (\task -> not (validTitle (title task))) board = Left "Invalid task title"
+    | any invalidDeadline board = Left "Invalid deadline"
     | otherwise = do
         validateDependencies board
         validateCompletion board
+    where
+        invalidDeadline :: Task -> Bool
+        invalidDeadline task =
+            case deadline task of
+                Nothing -> False
+                Just date -> not (validDate date)
 
 checkedBoard :: Board -> Either String Board
 checkedBoard board = do
@@ -65,9 +76,9 @@ addTask task board = checkedBoard (board ++ [task])
 removeTask :: TaskId -> Board -> Either String Board
 removeTask target board
     | findTask target board == Nothing = Left ("No task exists with ID " ++ show target)
-    | any (elem target . dependencies) remaining =
+    | any (\task -> target `elem` dependencies task) remaining =
         Left ("Task " ++ show target ++ " is still required by other tasks")
-    | otherwise = Right remaining
+    | otherwise = checkedBoard remaining
     where
         remaining = filter ((/= target) . taskId) board
 
@@ -88,10 +99,16 @@ updateTaskStatus target newStatus board =
     case findTask target board of
         Nothing -> Left ("No task exists with ID " ++ show target)
         Just task
-            | newStatus /= Done, Just other <- find needsTarget board ->
-                Left ("Move task " ++ show (taskId other) ++ " to Todo before reopening task " ++ show target)
-            | otherwise -> updateTask target (task { status = newStatus }) board
+            | newStatus == Done -> changeStatus task
+            | otherwise ->
+                case find needsTarget board of
+                    Nothing -> changeStatus task
+                    Just other -> Left ("Move task " ++ show (taskId other)
+                                       ++ " to Todo before reopening task " ++ show target)
     where
+        changeStatus :: Task -> Either String Board
+        changeStatus task = updateTask target (task { status = newStatus }) board
+
         needsTarget :: Task -> Bool
         needsTarget task = status task /= Todo && target `elem` dependencies task
 
@@ -99,7 +116,8 @@ updateTaskStatus target newStatus board =
 executionOrder :: Board -> Either String [Task]
 executionOrder board = do
     validateBoard board
-    return (orderTasks (sortBy higherFirst (openTasks board)))
+    let pending = sortBy higherFirst (openTasks board)
+    return (orderTasks pending)
     where
         higherFirst :: Task -> Task -> Ordering
         higherFirst a b = compare (priority b) (priority a)
@@ -108,7 +126,12 @@ tasksByDeadline :: Maybe String -> Board -> [Task]
 tasksByDeadline selected = filter ((== selected) . deadline)
 
 searchTitle :: String -> Board -> [Task]
-searchTitle text = filter (isInfixOf (map toLower text) . map toLower . title)
+searchTitle text board = filter matches board
+    where
+        query = map toLower text
+
+        matches :: Task -> Bool
+        matches task = query `isInfixOf` map toLower (title task)
 
 tasksByStatus :: Status -> Board -> [Task]
 tasksByStatus selected = filter ((== selected) . status)
@@ -131,9 +154,18 @@ blockedTasks board = filter (not . dependenciesDone board) (openTasks board)
 readyTasks :: Board -> [Task]
 readyTasks board = filter (dependenciesDone board) (openTasks board)
 
--- Dates use YYYY-MM-DD. A task without a deadline is never overdue.
+-- The report also checks past deadlines on completed tasks.
 overdueTasks :: String -> Board -> [Task]
-overdueTasks today = filter (maybe False (< today) . deadline)
+overdueTasks today board = filter pastDeadline board
+    where
+        pastDeadline :: Task -> Bool
+        pastDeadline task =
+            case deadline task of
+                Nothing -> False
+                Just date -> date < today
+
+overdueOpenTasks :: String -> Board -> [Task]
+overdueOpenTasks today board = overdueTasks today (openTasks board)
 
 -- Count completed tasks and all tasks in a single pass.
 completionRate :: Board -> Float
@@ -151,8 +183,8 @@ readyHighPriority :: Board -> [TaskId]
 readyHighPriority = map taskId . tasksByPriority High . readyTasks
 
 countOverdueByPriority :: String -> Priority -> Board -> Int
-countOverdueByPriority today selected =
-    countByPriority selected . overdueTasks today . openTasks
+countOverdueByPriority today selected board =
+    countByPriority selected (overdueOpenTasks today board)
 
 -- Ties keep the original board order.
 blockedTasksByPriority :: Board -> [String]

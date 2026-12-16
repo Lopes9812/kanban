@@ -1,3 +1,5 @@
+{-# LANGUAGE InstanceSigs #-}
+
 module Model where
 
 type TaskId = Int
@@ -9,6 +11,7 @@ data Priority = Low | Medium | High
     deriving (Eq, Show)
 
 instance Ord Priority where
+    compare :: Priority -> Priority -> Ordering
     compare a b = compare (rank a) (rank b)
         where
             rank :: Priority -> Int
@@ -26,6 +29,7 @@ data Task = Task
     } deriving (Eq)
 
 instance Show Task where
+    show :: Task -> String
     show task =
         "Task #" ++ show (taskId task) ++
         "\n  Title: " ++ title task ++

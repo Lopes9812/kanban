@@ -215,7 +215,7 @@ dependencyTests =
         ++ "  #1 Plan the project [Done]")
         (renderDependencies 1 exampleBoard)
     , assertTrue "a board with many overlapping paths has a bounded preview"
-        ("Dependency tree (first 200 lines)" `isInfixOf` renderDependencies 100 (sharedBoard 100))
+        (drop 201 preview == ["  ..."])
     , assertText "an unknown task (error case)"
         "Task 99 not found"
         (renderDependencies 99 exampleBoard)
@@ -236,6 +236,10 @@ dependencyTests =
         ++ "Dependency tree unavailable: the dependencies are circular or incomplete")
         (renderDependencies 7 boardWithMissingDependency)
     ]
+    where
+        -- The header is followed by 200 tree lines and the final ellipsis.
+        header = "Dependency tree (first 200 lines):"
+        preview = dropWhile (/= header) (lines (renderDependencies 100 (sharedBoard 100)))
 
 treeTests :: [TestResult]
 treeTests =
@@ -244,9 +248,7 @@ treeTests =
         ++ "  #3 Implement the features [Doing]\n"
         ++ "    #2 Model the data [Done]\n"
         ++ "      #1 Plan the project [Done]")
-        (renderDependencyTree (Node task4
-            [ Node (task3 { status = Doing })
-                [ Node task2 [ Node task1 [] ] ] ]))
+        (renderDependencyTree expectedTree)
     , assertText "a tree with one task (edge case)"
         "#7 Create tests [Todo]"
         (renderDependencyTree (Node task7 []))
@@ -317,6 +319,13 @@ planTests =
          ++ "  #5 Prepare the documentation (Doing, Low), no deadline, depends on: 1\n\n"
          ++ "After dependencies (0)\n  (none)")
         (renderPlan (Just 2) exampleBoard)
+    , assertText "a limit can include the first task from the next group"
+        ("Ready now (2)\n"
+         ++ "  #3 Implement the features (Doing, High), due 2026-11-15, depends on: 2\n"
+         ++ "  #5 Prepare the documentation (Doing, Low), no deadline, depends on: 1\n\n"
+         ++ "After dependencies (1)\n"
+         ++ "  #4 Test the features (Todo, Medium), due 2026-11-18, depends on: 3")
+        (renderPlan (Just 3) exampleBoard)
     , assertText "display an empty plan when everything is done"
         "Ready now (0)\n  (none)\n\nAfter dependencies (0)\n  (none)"
         (renderPlan Nothing doneBoard)

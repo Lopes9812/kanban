@@ -4,11 +4,11 @@ module Dependencies
     , buildDependencyTree, foldTree, treeDepth
     ) where
 
-import Data.List (find, nub, partition)
+import Data.List (find, partition)
 import Model
 
 findTask :: TaskId -> Board -> Maybe Task
-findTask target = find ((== target) . taskId)
+findTask target board = find (\task -> taskId task == target) board
 
 directDependencies :: TaskId -> Board -> [TaskId]
 directDependencies target board =
@@ -24,28 +24,38 @@ transitiveDependencies target board = walk [] (directDependencies target board)
         walk seen [] = seen
         walk seen (current:rest)
             | current == target || current `elem` seen = walk seen rest
-            | otherwise = walk (current : seen) (rest ++ directDependencies current board)
+            | otherwise = walk (current : seen) (rest ++ next)
+            where
+                next = directDependencies current board
 
 validateDependencies :: Board -> Either String ()
-validateDependencies board = do
-    _ <- topologicalOrder board
-    return ()
+validateDependencies board =
+    case topologicalOrder board of
+        Left err -> Left err
+        Right _ -> Right ()
 
 topologicalOrder :: Board -> Either String [Task]
 topologicalOrder board
     | any (<= 0) ids = Left "Task IDs must be positive"
     | hasDuplicates ids = Left "Board contains duplicate task IDs"
     | any (hasDuplicates . dependencies) board = Left "Repeated dependency"
-    | any (\t -> taskId t `elem` dependencies t) board = Left "A task cannot depend on itself"
-    | any (`notElem` ids) (concatMap dependencies board) =
-        Left "Board contains a non-existing dependency"
+    | any dependsOnItself board = Left "A task cannot depend on itself"
+    | any missingDependency board = Left "Board contains a non-existing dependency"
     | length ordered < length board = Left "Board contains a dependency cycle"
     | otherwise = Right ordered
     where
-        ordered = orderTasks board
         ids = map taskId board
+        ordered = orderTasks board
+
         hasDuplicates :: Eq a => [a] -> Bool
-        hasDuplicates xs = length xs /= length (nub xs)
+        hasDuplicates [] = False
+        hasDuplicates (x:xs) = x `elem` xs || hasDuplicates xs
+
+        dependsOnItself :: Task -> Bool
+        dependsOnItself task = taskId task `elem` dependencies task
+
+        missingDependency :: Task -> Bool
+        missingDependency task = any (`notElem` ids) (dependencies task)
 
 -- Keep a separate list of pending IDs so the original tasks never change.
 -- Only links inside this board matter here. A plan omits completed tasks.
@@ -53,6 +63,7 @@ orderTasks :: Board -> [Task]
 orderTasks board = schedule (map (\t -> (t, pending t)) board)
     where
         ids = map taskId board
+
         pending :: Task -> [TaskId]
         pending task = filter (`elem` ids) (dependencies task)
 
@@ -61,11 +72,12 @@ orderTasks board = schedule (map (\t -> (t, pending t)) board)
             | null ready = []
             | otherwise = ready ++ schedule (map removeReady waiting)
             where
-                (free, waiting) = partition (null . snd) remaining
+                (free, waiting) = partition (\(_, deps) -> null deps) remaining
                 ready = map fst free
-                done = map taskId ready
+                readyIds = map taskId ready
+
                 removeReady :: (Task, [TaskId]) -> (Task, [TaskId])
-                removeReady (task, deps) = (task, filter (`notElem` done) deps)
+                removeReady (task, deps) = (task, filter (`notElem` readyIds) deps)
 
 hasCycle :: Board -> Bool
 hasCycle board = length (orderTasks board) < length board
@@ -79,14 +91,28 @@ buildDependencyTree target board = build [] (orderTasks branch)
 
         build :: [(TaskId, DependencyTree)] -> [Task] -> Maybe DependencyTree
         build trees [] = lookup target trees
-        build trees (task:rest) = do
-            children <- mapM (`lookup` trees) (dependencies task)
-            let tree = Node task children
-            build ((taskId task, tree) : trees) rest
+        build trees (task:rest) =
+            case findChildren (dependencies task) trees of
+                Nothing -> Nothing
+                Just children ->
+                    let tree = Node task children
+                    in build ((taskId task, tree) : trees) rest
+
+        findChildren :: [TaskId] -> [(TaskId, DependencyTree)] -> Maybe [DependencyTree]
+        findChildren [] _ = Just []
+        findChildren (childId:rest) trees = do
+            child <- lookup childId trees
+            others <- findChildren rest trees
+            return (child : others)
 
 foldTree :: (Task -> [a] -> a) -> DependencyTree -> a
-foldTree combine (Node task children) = combine task (map (foldTree combine) children)
+foldTree combine (Node task children) = combine task results
+    where
+        results = map (foldTree combine) children
 
--- The zero makes a leaf have depth one.
 treeDepth :: DependencyTree -> Int
-treeDepth = foldTree (\_ depths -> 1 + maximum (0 : depths))
+treeDepth = foldTree depth
+    where
+        depth :: Task -> [Int] -> Int
+        depth _ [] = 1
+        depth _ depths = 1 + maximum depths

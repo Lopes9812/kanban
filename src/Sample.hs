@@ -25,7 +25,12 @@ expectedTree = Node task4 [Node task3 [Node task2 [Node task1 []]]]
 
 -- Each task depends on the previous two when they exist.
 sharedBoard :: Int -> Board
-sharedBoard n =
-    [ task7 { taskId = i, dependencies = [max 1 (i - 2) .. i - 1] }
-    | i <- [1 .. n]
-    ]
+sharedBoard n = map makeTask [1 .. n]
+    where
+        makeTask :: TaskId -> Task
+        makeTask i = task7 { taskId = i, dependencies = previous i }
+
+        previous :: TaskId -> [TaskId]
+        previous 1 = []
+        previous 2 = [1]
+        previous i = [i - 2, i - 1]

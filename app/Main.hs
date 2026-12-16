@@ -46,20 +46,10 @@ menuLoop board modified = do
             confirmed <- confirmDiscard modified
             if confirmed then putStrLn "Program ending." else again
         "1" -> display (renderBoard board)
-        "2" ->
-            case nextTaskId board of
-                Nothing -> display "No free ID"
-                Just tid -> do
-                    task <- readTask tid
-                    apply ("Added task #" ++ show tid) (addTask task board)
-        "3" -> withTask $ \task ->
-            apply "Task removed" (removeTask (taskId task) board)
-        "4" -> withTask $ \task -> do
-            state <- ask statusPrompt parseStatusChoice
-            apply "Status updated" (updateTaskStatus (taskId task) state board)
-        "5" -> withTask $ \task -> do
-            edited <- editTask task
-            apply "Task updated" (updateTask (taskId task) edited board)
+        "2" -> add
+        "3" -> withTask remove
+        "4" -> withTask changeStatus
+        "5" -> withTask edit
         "6" -> withTask (display . show)
         "7" -> do
             state <- ask statusPrompt parseStatusChoice
@@ -71,22 +61,17 @@ menuLoop board modified = do
         "10" -> display (renderReady board)
         "11" -> do
             today <- currentDate
-            display (renderTasks (overdueTasks today (openTasks board)))
-        "12" -> withTask $ \task -> display (renderDependencies (taskId task) board)
+            display (renderTasks (overdueOpenTasks today board))
+        "12" -> withTask (\task -> display (renderDependencies (taskId task) board))
         "13" -> do
             today <- currentDate
             display (renderStatistics today board)
         "14" -> do
             confirmed <- confirmDiscard modified
-            if not confirmed then again else do
-                path <- prompt "File path: "
-                result <- loadBoard path
-                case result of
-                    Left err -> display ("Error: " ++ err)
-                    Right loaded -> do
-                        putStrLn "Board loaded"
-                        menuLoop loaded False
-        "15" -> save (\path -> saveBoard path board) (menuLoop board False)
+            if confirmed then load else again
+        "15" -> do
+            saved <- save (\path -> saveBoard path board)
+            if saved then menuLoop board False else again
         "16" -> do
             date <- ask deadlinePrompt readDate
             display (renderTasks (tasksByDeadline date board))
@@ -98,7 +83,10 @@ menuLoop board modified = do
             display (renderPlan limit board)
         "19" -> do
             today <- currentDate
-            save (\path -> saveText path (renderReport today board ++ "\n")) again
+            let summary = renderReport today board ++ "\n"
+            -- The summary cannot be loaded as a board.
+            _ <- save (\path -> saveText path summary)
+            again
         "20" -> do
             confirmed <- confirmDiscard modified
             if confirmed then menuLoop [] False else again
@@ -133,19 +121,51 @@ menuLoop board modified = do
                         Nothing -> display "Task not found"
                         Just task -> action task
 
-        -- Exporting a text summary does not save the editable board.
-        save :: (FilePath -> IO (Either String ())) -> IO () -> IO ()
-        save writeData onSuccess = do
+        add :: IO ()
+        add =
+            case nextTaskId board of
+                Nothing -> display "No free ID"
+                Just tid -> do
+                    task <- readTask tid
+                    apply ("Added task #" ++ show tid) (addTask task board)
+
+        remove :: Task -> IO ()
+        remove task = apply "Task removed" (removeTask (taskId task) board)
+
+        changeStatus :: Task -> IO ()
+        changeStatus task = do
+            state <- ask statusPrompt parseStatusChoice
+            apply "Status updated" (updateTaskStatus (taskId task) state board)
+
+        edit :: Task -> IO ()
+        edit task = do
+            edited <- editTask task
+            apply "Task updated" (updateTask (taskId task) edited board)
+
+        load :: IO ()
+        load = do
             path <- prompt "File path: "
-            exists <- doesFileExist path
-            confirmed <- if exists then readYesNo "Overwrite this file? (y/n): " else return True
-            if not confirmed then again else do
-                result <- writeData path
-                case result of
-                    Left err -> display ("Error: " ++ err)
-                    Right () -> do
-                        putStrLn ("Saved " ++ path)
-                        onSuccess
+            result <- loadBoard path
+            case result of
+                Left err -> display ("Error: " ++ err)
+                Right loaded -> do
+                    putStrLn "Board loaded"
+                    menuLoop loaded False
+
+save :: (FilePath -> IO (Either String ())) -> IO Bool
+save writeData = do
+    path <- prompt "File path: "
+    exists <- doesFileExist path
+    confirmed <- if exists then readYesNo "Overwrite this file? (y/n): " else return True
+    if not confirmed then return False else do
+        result <- writeData path
+        case result of
+            Left err -> do
+                putStrLn ("Error: " ++ err)
+                return False
+            Right () -> do
+                putStrLn ("Saved " ++ path)
+                return True
 
 currentDate :: IO String
 currentDate = do
