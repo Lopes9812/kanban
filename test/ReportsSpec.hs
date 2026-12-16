@@ -1,6 +1,5 @@
 module Main where
 
-import Control.Monad (when)
 import Data.List (isInfixOf)
 import System.Exit (exitFailure)
 
@@ -353,26 +352,23 @@ suites =
     , ("Plan and summary", planTests)
     ]
 
-printResult :: TestResult -> IO ()
-printResult result
-    | passed result = putStrLn ("  [PASS] " ++ testName result)
-    | otherwise = do
-        putStrLn ("  [FAIL] " ++ testName result)
-        putStrLn (details result)
+formatResult :: TestResult -> String
+formatResult result
+    | passed result = "  [PASS] " ++ testName result
+    | otherwise = "  [FAIL] " ++ testName result ++ "\n" ++ details result
 
-printSuite :: (String, [TestResult]) -> IO ()
-printSuite (name, results) = do
-    putStrLn name
-    mapM_ printResult results
+formatSuite :: (String, [TestResult]) -> String
+formatSuite (name, results) = unlines (name : map formatResult results)
 
 main :: IO ()
 main = do
     putStrLn "Running Reports tests..."
     putStrLn ""
-    mapM_ printSuite suites
+    putStr (concatMap formatSuite suites)
     let results = concatMap snd suites
-        failures = length (filter (not . passed) results)
+        successes = length (filter passed results)
+        failures = length results - successes
     putStrLn ""
-    putStrLn (show (length results - failures) ++ " passed, "
+    putStrLn (show successes ++ " passed, "
               ++ show failures ++ " failed")
-    when (failures > 0) exitFailure
+    if failures > 0 then exitFailure else return ()

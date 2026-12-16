@@ -8,7 +8,6 @@ import Persistence
 import Data.Either (isLeft)
 import System.Directory (removeFile)
 import System.IO (hClose, openTempFile)
-import Control.Monad (when)
 import Data.List (sort)
 import Data.Maybe (isJust)
 import System.Exit (exitFailure)
@@ -94,9 +93,11 @@ dependencyTests =
     , assertEqual "a leaf has depth one" 1 (treeDepth (Node task1 []))
     , assertEqual "depth follows the longest branch even if it comes last"
         (Just 5)
-        (fmap treeDepth (buildDependencyTree 6
-            [task1, task2, task3, task4, task5, task6 { dependencies = [5, 4] }]))
+        (do tree <- buildDependencyTree 6 reversedBranches
+            return (treeDepth tree))
     ]
+    where
+        reversedBranches = [task1, task2, task3, task4, task5, task6 { dependencies = [5, 4] }]
 
 addTaskTests :: [TestResult]
 addTaskTests =
@@ -189,8 +190,8 @@ updateStatusTests =
         "Task 4 has incomplete or missing dependencies"
         (updateTaskStatus 4 Doing exampleBoard)
     , assertEqual "can start a task once its dependencies are complete"
-        (Right (Just (task4 { status = Doing })))
-        (fmap (findTask 4) (updateTaskStatus 4 Doing boardWithTask3Done))
+        (Right [task1, task2, task3 { status = Done }, task4 { status = Doing }, task5, task6])
+        (updateTaskStatus 4 Doing boardWithTask3Done)
     , assertError "cannot reopen a task needed by a task in progress"
         "Move task 3 to Todo before reopening task 2"
         (updateTaskStatus 2 Doing exampleBoard)
@@ -473,7 +474,9 @@ fileTests = do
     removeFile path
     missing <- loadBoard path
     return
-        [ assertEqual "load the demonstration board" (Right [1..10]) (fmap (map taskId) demo)
+        [ assertEqual "load the demonstration board" (Right [1..10])
+            (do tasks <- demo
+                return (map taskId tasks))
         , assertEqual "plan the demo in groups of available tasks"
             (Right [4,5,6,8,7,10,9]) demoPlan
         , assertEqual "write the board" (Right ()) saved
@@ -503,26 +506,23 @@ suites =
     , ("Parsing", parsingTests)
     ]
 
-printResult :: TestResult -> IO ()
-printResult result
-    | passed result = putStrLn ("  [PASS] " ++ testName result)
-    | otherwise = do
-        putStrLn ("  [FAIL] " ++ testName result)
-        putStrLn ("         " ++ details result)
+formatResult :: TestResult -> String
+formatResult result
+    | passed result = "  [PASS] " ++ testName result
+    | otherwise = "  [FAIL] " ++ testName result ++ "\n         " ++ details result
 
-printSuite :: (String, [TestResult]) -> IO ()
-printSuite (name, results) = do
-    putStrLn name
-    mapM_ printResult results
+formatSuite :: (String, [TestResult]) -> String
+formatSuite (name, results) = unlines (name : map formatResult results)
 
 main :: IO ()
 main = do
     files <- fileTests
     let allSuites = suites ++ [("File operations", files)]
-    mapM_ printSuite allSuites
+    putStr (concatMap formatSuite allSuites)
     let results = concatMap snd allSuites
-        failures = length (filter (not . passed) results)
+        successes = length (filter passed results)
+        failures = length results - successes
     putStrLn ""
-    putStrLn (show (length results - failures) ++ " passed, "
+    putStrLn (show successes ++ " passed, "
               ++ show failures ++ " failed")
-    when (failures > 0) exitFailure
+    if failures > 0 then exitFailure else return ()

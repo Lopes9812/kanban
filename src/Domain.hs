@@ -11,18 +11,19 @@ module Domain
 
 import Data.Char (isControl, isSpace, toLower)
 import Data.List (find, isInfixOf, sortBy, sortOn)
-import Data.Time (Day, defaultTimeLocale, parseTimeM)
+import Data.Time (Day)
+import Text.Read (readMaybe)
 import Dependencies
 import Model
 
 -- Generate candidates as Integer and convert only the first free ID.
 nextTaskId :: Board -> Maybe TaskId
 nextTaskId board =
-    case find (`notElem` used) [1..] of
+    case find (\n -> n `notElem` used) [1..] of
         Just n | n <= toInteger (maxBound :: TaskId) -> Just (fromInteger n)
         _ -> Nothing
     where
-        used = map (toInteger . taskId) board
+        used = map (\task -> toInteger (taskId task)) board
 
 validTitle :: String -> Bool
 validTitle name = not (all isSpace name || any isControl name)
@@ -32,14 +33,17 @@ validDate :: String -> Bool
 validDate date
     | length date /= 10 = False
     | otherwise =
-        case parseTimeM False defaultTimeLocale "%Y-%m-%d" date :: Maybe Day of
+        case readMaybe date :: Maybe Day of
             Nothing -> False
             Just day -> show day == date
 
 dependenciesDone :: Board -> Task -> Bool
-dependenciesDone board = all (`elem` completed) . dependencies
+dependenciesDone board = check
     where
         completed = map taskId (tasksByStatus Done board)
+
+        check :: Task -> Bool
+        check task = all (\tid -> tid `elem` completed) (dependencies task)
 
 -- A Todo task may be blocked. Doing and Done require finished dependencies.
 validateCompletion :: Board -> Either String ()
@@ -56,7 +60,7 @@ validateBoard board
     | any (\task -> not (validTitle (title task))) board = Left "Invalid task title"
     | any invalidDeadline board = Left "Invalid deadline"
     | otherwise = do
-        validateDependencies board
+        _ <- topologicalOrder board
         validateCompletion board
     where
         invalidDeadline :: Task -> Bool
@@ -80,7 +84,7 @@ removeTask target board
         Left ("Task " ++ show target ++ " is still required by other tasks")
     | otherwise = checkedBoard remaining
     where
-        remaining = filter ((/= target) . taskId) board
+        remaining = filter (\task -> taskId task /= target) board
 
 -- An edit keeps the ID and the position of the task on the board.
 updateTask :: TaskId -> Task -> Board -> Either String Board
@@ -98,16 +102,16 @@ updateTaskStatus :: TaskId -> Status -> Board -> Either String Board
 updateTaskStatus target newStatus board =
     case findTask target board of
         Nothing -> Left ("No task exists with ID " ++ show target)
-        Just task
-            | newStatus == Done -> changeStatus task
-            | otherwise ->
-                case find needsTarget board of
-                    Nothing -> changeStatus task
-                    Just other -> Left ("Move task " ++ show (taskId other)
-                                       ++ " to Todo before reopening task " ++ show target)
+        Just task ->
+            case dependent of
+                Nothing -> updateTask target (task { status = newStatus }) board
+                Just other -> Left ("Move task " ++ show (taskId other)
+                                   ++ " to Todo before reopening task " ++ show target)
     where
-        changeStatus :: Task -> Either String Board
-        changeStatus task = updateTask target (task { status = newStatus }) board
+        dependent :: Maybe Task
+        dependent
+            | newStatus == Done = Nothing
+            | otherwise = find needsTarget board
 
         needsTarget :: Task -> Bool
         needsTarget task = status task /= Todo && target `elem` dependencies task
@@ -123,7 +127,7 @@ executionOrder board = do
         higherFirst a b = compare (priority b) (priority a)
 
 tasksByDeadline :: Maybe String -> Board -> [Task]
-tasksByDeadline selected = filter ((== selected) . deadline)
+tasksByDeadline selected board = filter (\task -> deadline task == selected) board
 
 searchTitle :: String -> Board -> [Task]
 searchTitle text board = filter matches board
@@ -134,19 +138,19 @@ searchTitle text board = filter matches board
         matches task = query `isInfixOf` map toLower (title task)
 
 tasksByStatus :: Status -> Board -> [Task]
-tasksByStatus selected = filter ((== selected) . status)
+tasksByStatus selected board = filter (\task -> status task == selected) board
 
 tasksByPriority :: Priority -> Board -> [Task]
-tasksByPriority selected = filter ((== selected) . priority)
+tasksByPriority selected board = filter (\task -> priority task == selected) board
 
 countByStatus :: Status -> Board -> Int
-countByStatus selected = length . tasksByStatus selected
+countByStatus selected board = length (tasksByStatus selected board)
 
 countByPriority :: Priority -> Board -> Int
-countByPriority selected = length . tasksByPriority selected
+countByPriority selected board = length (tasksByPriority selected board)
 
 openTasks :: Board -> [Task]
-openTasks = filter ((/= Done) . status)
+openTasks board = filter (\task -> status task /= Done) board
 
 blockedTasks :: Board -> [Task]
 blockedTasks board = filter (not . dependenciesDone board) (openTasks board)
@@ -188,4 +192,6 @@ countOverdueByPriority today selected board =
 
 -- Ties keep the original board order.
 blockedTasksByPriority :: Board -> [String]
-blockedTasksByPriority = map title . sortOn priority . blockedTasks
+blockedTasksByPriority board = map title ordered
+    where
+        ordered = sortOn priority (blockedTasks board)

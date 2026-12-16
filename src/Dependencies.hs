@@ -1,6 +1,6 @@
 module Dependencies
     ( findTask, directDependencies, transitiveDependencies
-    , validateDependencies, hasCycle, topologicalOrder, orderTasks
+    , hasCycle, topologicalOrder, orderTasks
     , buildDependencyTree, foldTree, treeDepth
     ) where
 
@@ -28,12 +28,6 @@ transitiveDependencies target board = walk [] (directDependencies target board)
             where
                 next = directDependencies current board
 
-validateDependencies :: Board -> Either String ()
-validateDependencies board =
-    case topologicalOrder board of
-        Left err -> Left err
-        Right _ -> Right ()
-
 topologicalOrder :: Board -> Either String [Task]
 topologicalOrder board
     | any (<= 0) ids = Left "Task IDs must be positive"
@@ -47,7 +41,7 @@ topologicalOrder board
         ids = map taskId board
         ordered = orderTasks board
 
-        hasDuplicates :: Eq a => [a] -> Bool
+        hasDuplicates :: [TaskId] -> Bool
         hasDuplicates [] = False
         hasDuplicates (x:xs) = x `elem` xs || hasDuplicates xs
 
@@ -55,7 +49,7 @@ topologicalOrder board
         dependsOnItself task = taskId task `elem` dependencies task
 
         missingDependency :: Task -> Bool
-        missingDependency task = any (`notElem` ids) (dependencies task)
+        missingDependency task = any (\tid -> tid `notElem` ids) (dependencies task)
 
 -- Keep a separate list of pending IDs so the original tasks never change.
 -- Only links inside this board matter here. A plan omits completed tasks.
@@ -65,7 +59,7 @@ orderTasks board = schedule (map (\t -> (t, pending t)) board)
         ids = map taskId board
 
         pending :: Task -> [TaskId]
-        pending task = filter (`elem` ids) (dependencies task)
+        pending task = filter (\tid -> tid `elem` ids) (dependencies task)
 
         schedule :: [(Task, [TaskId])] -> [Task]
         schedule remaining
@@ -77,7 +71,7 @@ orderTasks board = schedule (map (\t -> (t, pending t)) board)
                 readyIds = map taskId ready
 
                 removeReady :: (Task, [TaskId]) -> (Task, [TaskId])
-                removeReady (task, deps) = (task, filter (`notElem` readyIds) deps)
+                removeReady (task, deps) = (task, filter (\tid -> tid `notElem` readyIds) deps)
 
 hasCycle :: Board -> Bool
 hasCycle board = length (orderTasks board) < length board
@@ -91,12 +85,10 @@ buildDependencyTree target board = build [] (orderTasks branch)
 
         build :: [(TaskId, DependencyTree)] -> [Task] -> Maybe DependencyTree
         build trees [] = lookup target trees
-        build trees (task:rest) =
-            case findChildren (dependencies task) trees of
-                Nothing -> Nothing
-                Just children ->
-                    let tree = Node task children
-                    in build ((taskId task, tree) : trees) rest
+        build trees (task:rest) = do
+            children <- findChildren (dependencies task) trees
+            let tree = Node task children
+            build ((taskId task, tree) : trees) rest
 
         findChildren :: [TaskId] -> [(TaskId, DependencyTree)] -> Maybe [DependencyTree]
         findChildren [] _ = Just []

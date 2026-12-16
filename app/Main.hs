@@ -3,8 +3,8 @@ module Main where
 import Data.Char (toLower)
 import Data.Time (getZonedTime, localDay, zonedTimeToLocalTime)
 import System.Directory (doesFileExist)
-import System.IO (hFlush, hIsTerminalDevice, stdout)
-import System.IO.Error (isEOFError, tryIOError)
+import System.IO (hFlush, hIsTerminalDevice, isEOF, stdout)
+import System.Exit (exitSuccess)
 import Domain
 import Model
 import Parsing
@@ -16,12 +16,7 @@ main :: IO ()
 main = do
     putStrLn "Kanban Task Manager"
     putStrLn "Sample board loaded. Use 14 to load a file or 20 to start empty."
-    result <- tryIOError (menuLoop exampleBoard False)
-    case result of
-        Left err
-            | isEOFError err -> putStrLn "\nEnd of input. Unsaved changes may be lost."
-            | otherwise -> ioError err
-        Right () -> return ()
+    menuLoop exampleBoard False
 
 menu :: String
 menu = unlines
@@ -39,71 +34,53 @@ menu = unlines
         border :: String
         border = "+--------------------+----------------------+--------------------------+"
 
-showMenu :: IO ()
-showMenu = do
+data TaskAction = Remove | ChangeStatus | Edit | View | ViewDependencies
+data FileFormat = CSV | TXT
+
+showMenu :: Board -> Bool -> IO ()
+showMenu board modified = do
     terminal <- hIsTerminalDevice stdout
     putStrLn ""
     if terminal
         then putStr ("\ESC[31m" ++ menu ++ "\ESC[0m")
         else putStr menu
     putStrLn ""
+    let mark = if modified then " (unsaved changes)" else ""
+    putStrLn (show (length board) ++ " tasks" ++ mark)
 
 menuLoop :: Board -> Bool -> IO ()
 menuLoop board modified = do
-    showMenu
-    let mark = if modified then " (unsaved changes)" else ""
-    putStrLn (show (length board) ++ " tasks" ++ mark)
+    showMenu board modified
     option <- prompt "Select an option: "
     case option of
         "0" -> do
             confirmed <- confirmDiscard modified
             if confirmed then putStrLn "Program ending." else again
-        "1" -> display (renderBoard board)
-        "2" -> add
-        "3" -> withTask remove
-        "4" -> withTask changeStatus
-        "5" -> withTask edit
-        "6" -> withTask (display . show)
-        "7" -> do
-            state <- ask statusPrompt parseStatusChoice
-            display (renderByStatus state board)
-        "8" -> do
-            level <- ask priorityPrompt parsePriorityChoice
-            display (renderByPriority level board)
-        "9" -> display (renderBlocked board)
-        "10" -> display (renderReady board)
-        "11" -> do
-            today <- currentDate
-            display (renderTasks (overdueOpenTasks today board))
-        "12" -> withTask (\task -> display (renderDependencies (taskId task) board))
-        "13" -> do
-            today <- currentDate
-            display (renderStatistics today board)
+        "2" -> case nextTaskId board of
+            Nothing -> display "No free ID"
+            Just tid -> do
+                task <- readTask tid
+                apply ("Added task #" ++ show tid) (addTask task board)
+        "3" -> taskOption Remove
+        "4" -> taskOption ChangeStatus
+        "5" -> taskOption Edit
+        "6" -> taskOption View
+        "12" -> taskOption ViewDependencies
         "14" -> do
             confirmed <- confirmDiscard modified
             if confirmed then load else again
         "15" -> do
-            saved <- save (\path -> saveBoard path board)
+            saved <- save CSV board
             if saved then menuLoop board False else again
-        "16" -> do
-            date <- ask deadlinePrompt readDate
-            display (renderTasks (tasksByDeadline date board))
-        "17" -> do
-            text <- ask "Part of the title: " readTitle
-            display (renderTasks (searchTitle text board))
-        "18" -> do
-            limit <- ask "Number of tasks (Enter for all): " readLimit
-            display (renderPlan limit board)
         "19" -> do
-            today <- currentDate
-            let summary = renderReport today board ++ "\n"
-            -- The summary cannot be loaded as a board.
-            _ <- save (\path -> saveText path summary)
+            _ <- save TXT board
             again
         "20" -> do
             confirmed <- confirmDiscard modified
             if confirmed then menuLoop [] False else again
-        _ -> display "Invalid option"
+        _ -> do
+            showResults option board
+            again
     where
         again :: IO ()
         again = menuLoop board modified
@@ -113,7 +90,6 @@ menuLoop board modified = do
             putStrLn text
             again
 
-        -- Only a successful change can replace the current board.
         apply :: String -> Either String Board -> IO ()
         apply message result =
             case result of
@@ -124,34 +100,21 @@ menuLoop board modified = do
                         putStrLn message
                         menuLoop updated True
 
-        withTask :: (Task -> IO ()) -> IO ()
-        withTask action = do
+        taskOption :: TaskAction -> IO ()
+        taskOption action = do
             input <- prompt "Task ID: "
-            case parseId input of
+            case selectTask input board of
                 Left err -> display err
-                Right tid ->
-                    case findTask tid board of
-                        Nothing -> display "Task not found"
-                        Just task -> action task
+                Right task -> runAction action task
 
-        add :: IO ()
-        add =
-            case nextTaskId board of
-                Nothing -> display "No free ID"
-                Just tid -> do
-                    task <- readTask tid
-                    apply ("Added task #" ++ show tid) (addTask task board)
-
-        remove :: Task -> IO ()
-        remove task = apply "Task removed" (removeTask (taskId task) board)
-
-        changeStatus :: Task -> IO ()
-        changeStatus task = do
+        runAction :: TaskAction -> Task -> IO ()
+        runAction View task = display (show task)
+        runAction ViewDependencies task = display (renderDependencies (taskId task) board)
+        runAction Remove task = apply "Task removed" (removeTask (taskId task) board)
+        runAction ChangeStatus task = do
             state <- ask statusPrompt parseStatusChoice
             apply "Status updated" (updateTaskStatus (taskId task) state board)
-
-        edit :: Task -> IO ()
-        edit task = do
+        runAction Edit task = do
             edited <- editTask task
             apply "Task updated" (updateTask (taskId task) edited board)
 
@@ -165,33 +128,83 @@ menuLoop board modified = do
                     putStrLn "Board loaded"
                     menuLoop loaded False
 
-save :: (FilePath -> IO (Either String ())) -> IO Bool
-save writeData = do
+-- These options only display information.
+showResults :: String -> Board -> IO ()
+showResults option board =
+    case option of
+        "1" -> putStrLn (renderBoard board)
+        "7" -> do
+            state <- ask statusPrompt parseStatusChoice
+            putStrLn (renderByStatus state board)
+        "8" -> do
+            level <- ask priorityPrompt parsePriorityChoice
+            putStrLn (renderByPriority level board)
+        "9" -> putStrLn (renderBlocked board)
+        "10" -> putStrLn (renderReady board)
+        "11" -> do
+            today <- currentDate
+            putStrLn (renderTasks (overdueOpenTasks today board))
+        "13" -> do
+            today <- currentDate
+            putStrLn (renderStatistics today board)
+        "16" -> do
+            date <- ask deadlinePrompt readDate
+            putStrLn (renderTasks (tasksByDeadline date board))
+        "17" -> do
+            text <- ask "Part of the title: " readTitle
+            putStrLn (renderTasks (searchTitle text board))
+        "18" -> do
+            limit <- ask "Number of tasks (Enter for all): " readLimit
+            putStrLn (renderPlan limit board)
+        _ -> putStrLn "Invalid option"
+
+selectTask :: String -> Board -> Either String Task
+selectTask input board = do
+    tid <- parseId input
+    case findTask tid board of
+        Nothing -> Left "Task not found"
+        Just task -> Right task
+
+save :: FileFormat -> Board -> IO Bool
+save format board = do
     path <- prompt "File path: "
     exists <- doesFileExist path
     confirmed <- if exists then readYesNo "Overwrite this file? (y/n): " else return True
-    if not confirmed then return False else do
-        result <- writeData path
-        case result of
-            Left err -> do
-                putStrLn ("Error: " ++ err)
-                return False
-            Right () -> do
-                putStrLn ("Saved " ++ path)
-                return True
+    if confirmed then writeBoard path else return False
+    where
+        writeBoard :: FilePath -> IO Bool
+        writeBoard path = do
+            result <- case format of
+                CSV -> saveBoard path board
+                TXT -> do
+                    today <- currentDate
+                    saveText path (renderReport today board ++ "\n")
+            case result of
+                Left err -> do
+                    putStrLn ("Error: " ++ err)
+                    return False
+                Right () -> do
+                    putStrLn ("Saved " ++ path)
+                    return True
 
 currentDate :: IO String
 currentDate = do
     now <- getZonedTime
-    return (show (localDay (zonedTimeToLocalTime now)))
+    let today = localDay (zonedTimeToLocalTime now)
+    return (show today)
 
 prompt :: String -> IO String
 prompt message = do
     putStr message
     hFlush stdout
-    input <- getLine
-    putStrLn ""
-    return input
+    end <- isEOF
+    if end then do
+        putStrLn "\nEnd of input. Unsaved changes may be lost."
+        exitSuccess
+    else do
+        input <- getLine
+        putStrLn ""
+        return input
 
 -- Keep asking the same question until the input can be parsed.
 ask :: String -> (String -> Either String a) -> IO a
@@ -249,15 +262,15 @@ editTask :: Task -> IO Task
 editTask task = do
     print task
     putStrLn "Press Enter to keep a field. To change dependencies, enter the new list."
-    name <- ask "Title: " (keep (title task) readTitle)
-    level <- ask priorityPrompt (keep (priority task) parsePriorityChoice)
-    date <- ask deadlinePrompt (keep (deadline task) readDate)
+    name <- askEdit "Title: " (title task) readTitle
+    level <- askEdit priorityPrompt (priority task) parsePriorityChoice
+    date <- askEdit deadlinePrompt (deadline task) readDate
     deps <- ask dependenciesPrompt (parseDependencyInput (dependencies task))
     return task { title = name, priority = level, deadline = date, dependencies = deps }
-    where
-        keep :: a -> (String -> Either String a) -> String -> Either String a
-        keep old _ "" = Right old
-        keep _ parse input = parse input
+
+askEdit :: String -> a -> (String -> Either String a) -> IO a
+askEdit message old parse =
+    ask message (\input -> if null input then Right old else parse input)
 
 confirmDiscard :: Bool -> IO Bool
 confirmDiscard False = return True

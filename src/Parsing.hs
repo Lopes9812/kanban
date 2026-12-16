@@ -8,17 +8,16 @@ import Text.Read (readMaybe)
 import Domain (checkedBoard, validDate, validTitle)
 import Model
 
--- Reading as Integer first prevents a large number from wrapping around an Int.
+-- Check the range before converting to Int.
 parseId :: String -> Either String TaskId
 parseId text
     | not (all isDigit text) = invalid
     | otherwise =
         case readMaybe text :: Maybe Integer of
-            Nothing -> invalid
-            Just n
-                | n <= 0 || n > toInteger (maxBound :: TaskId) -> invalid
-                | otherwise -> Right (fromInteger n)
+            Just n | n > 0 && n <= limit -> Right (fromInteger n)
+            _ -> invalid
     where
+        limit = toInteger (maxBound :: TaskId)
         invalid :: Either String TaskId
         invalid = Left "Expected a positive ID"
 
@@ -39,7 +38,6 @@ parseDependencies text = parseIds (words text)
             others <- parseIds rest
             return (tid : others)
 
--- In the menu, blank input keeps the current links and only n clears them.
 parseDependencyInput :: [TaskId] -> String -> Either String [TaskId]
 parseDependencyInput current text
     | all isSpace text = Right current
@@ -58,7 +56,7 @@ parsePriority "Medium" = Right Medium
 parsePriority "High" = Right High
 parsePriority _ = Left "Expected Low, Medium or High"
 
--- Read all rows before checking links. A task may refer to a later row.
+-- A task can refer to an ID on a later line.
 parseBoard :: String -> Either String Board
 parseBoard text = do
     tasks <- parseLines 1 (lines text)
@@ -75,79 +73,80 @@ parseBoard text = do
 
 parseTask :: String -> Either String Task
 parseTask line = do
-    fields <- case dropWhile isDigit line of
-        '|':_ -> demoFields line
-        _ -> csvFields line
-    parseFields fields
-
-parseFields :: [String] -> Either String Task
-parseFields [number, name, state, level, date, ids] = do
-    tid <- parseId number
-    if not (validTitle name) then Left "Invalid task title" else do
-        taskStatus <- parseStatus state
-        taskPriority <- parsePriority level
-        due <- parseDeadline date
-        deps <- parseDependencies ids
-        return (Task tid name taskStatus taskPriority due deps)
-parseFields _ = Left "Expected six fields"
-
--- The original demo uses pipes between fields and commas between IDs.
-demoFields :: String -> Either String [String]
-demoFields line =
-    case split '|' line of
-        [number, name, state, level, date, ids]
-            | null ids -> Right [number, name, state, level, date, ""]
-            | any (all isSpace) parts -> Left "Empty dependency ID"
-            | otherwise -> Right [number, name, state, level, date, unwords parts]
-            where
-                parts = split ',' ids
+    fields <- if demo then Right (split '|' line) else csvFields line
+    case fields of
+        [number, name, state, level, date, links] -> do
+            ids <- if demo then demoIds links else Right links
+            tid <- parseId number
+            if validTitle name then Right () else Left "Invalid task title"
+            taskStatus <- parseStatus state
+            taskPriority <- parsePriority level
+            due <- parseDeadline date
+            deps <- parseDependencies ids
+            return (Task tid name taskStatus taskPriority due deps)
         _ -> Left "Expected six fields"
     where
-        split :: Char -> String -> [String]
-        split sep text =
-            case break (== sep) text of
-                (first, []) -> [first]
-                (first, _:rest) -> first : split sep rest
+        demo = case dropWhile isDigit line of
+            '|':_ -> True
+            _ -> False
 
--- One record per line. A doubled quote inside a quoted field is a literal quote.
-csvFields :: String -> Either String [String]
-csvFields ('"':rest) = quoted [] rest
+-- The original demo uses commas between IDs.
+demoIds :: String -> Either String String
+demoIds "" = Right ""
+demoIds text
+    | any (all isSpace) parts = Left "Empty dependency ID"
+    | otherwise = Right (unwords parts)
     where
-        quoted :: String -> String -> Either String [String]
+        parts = split ',' text
+
+split :: Char -> String -> [String]
+split sep text =
+    case break (== sep) text of
+        (first, []) -> [first]
+        (first, _:rest) -> first : split sep rest
+
+csvFields :: String -> Either String [String]
+csvFields line = do
+    (field, rest) <- readField line
+    case rest of
+        [] -> Right [field]
+        ',':xs -> do
+            others <- csvFields xs
+            return (field : others)
+        _ -> Left "Expected a comma after the closing quote"
+
+-- Two quotes inside a quoted field represent one quote.
+readField :: String -> Either String (String, String)
+readField ('"':xs) = quoted [] xs
+    where
+        quoted :: String -> String -> Either String (String, String)
         quoted _ [] = Left "Unclosed quote"
-        quoted acc ('"':'"':xs) = quoted ('"' : acc) xs
-        quoted acc ('"':xs) = nextField (reverse acc) xs
-        quoted acc (x:xs) = quoted (x : acc) xs
-csvFields text
+        quoted acc ('"':'"':rest) = quoted ('"' : acc) rest
+        quoted acc ('"':rest) = Right (reverse acc, rest)
+        quoted acc (c:rest) = quoted (c : acc) rest
+readField text
     | '"' `elem` field = Left "Unexpected quote"
-    | otherwise = nextField field rest
+    | otherwise = Right (field, rest)
     where
         (field, rest) = break (== ',') text
 
-nextField :: String -> String -> Either String [String]
-nextField field "" = Right [field]
-nextField field (',':xs) = do
-    fields <- csvFields xs
-    return (field : fields)
-nextField _ _ = Left "Expected a comma after the closing quote"
-
 boardToCSV :: Board -> String
-boardToCSV = unlines . map taskToCSV
+boardToCSV board = unlines (map taskToCSV board)
+
+taskToCSV :: Task -> String
+taskToCSV task = intercalate ","
+    [ show (taskId task), quote (title task), show (status task)
+    , show (priority task), date, unwords (map show (dependencies task))
+    ]
     where
-        taskToCSV :: Task -> String
-        taskToCSV task = intercalate ","
-            [ show (taskId task), quote (title task), show (status task)
-            , show (priority task), date
-            , unwords (map show (dependencies task))
-            ]
-            where
-                date = case deadline task of
-                    Nothing -> ""
-                    Just day -> day
+        date = case deadline task of
+            Nothing -> ""
+            Just day -> day
 
-        quote :: String -> String
-        quote name = "\"" ++ concatMap escape name ++ "\""
-
-        escape :: Char -> String
-        escape '"' = "\"\""
-        escape c = [c]
+quote :: String -> String
+quote name = "\"" ++ escape name ++ "\""
+    where
+        escape :: String -> String
+        escape [] = []
+        escape ('"':xs) = "\"\"" ++ escape xs
+        escape (x:xs) = x : escape xs

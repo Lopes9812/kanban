@@ -80,15 +80,16 @@ renderByPriority :: Priority -> Board -> String
 renderByPriority = renderGroup
 
 renderByStatusAndPriority :: Status -> Priority -> Board -> String
-renderByStatusAndPriority selectedStatus selectedPriority board =
-    titled ("Status " ++ show selectedStatus ++ ", priority " ++ show selectedPriority)
-           (tasksByPriority selectedPriority (tasksByStatus selectedStatus board))
+renderByStatusAndPriority state level board = titled heading matches
+    where
+        heading = "Status " ++ show state ++ ", priority " ++ show level
+        matches = tasksByPriority level (tasksByStatus state board)
 
 renderReady :: Board -> String
-renderReady = titled "Ready tasks" . readyTasks
+renderReady board = titled "Ready tasks" (readyTasks board)
 
 renderBlocked :: Board -> String
-renderBlocked = titled "Blocked tasks" . blockedTasks
+renderBlocked board = titled "Blocked tasks" (blockedTasks board)
 
 -- Keep completed tasks past their date separate from open overdue tasks.
 renderOverdue :: String -> Board -> String
@@ -120,10 +121,12 @@ renderDependencies target board =
             , "Direct dependencies:"
             , indentBlock (describeIds board (dependencies task))
             , "Transitive dependencies:"
-            , indentBlock (describeIds board (sort (transitiveDependencies target board)))
+            , indentBlock (describeIds board allIds)
             , treeSection
             ]
     where
+        allIds = sort (transitiveDependencies target board)
+
         treeSection =
             case buildDependencyTree target board of
                 Nothing -> "Dependency tree unavailable: the dependencies are circular or incomplete"
@@ -132,12 +135,12 @@ renderDependencies target board =
 -- A small board can have exponentially many paths through shared tasks.
 -- Stop before expanding a huge tree in the terminal.
 treePreview :: DependencyTree -> String
-treePreview tree =
-    case splitAt 200 (treeLines tree) of
-        (shown, []) -> "Dependency tree (depth " ++ show (treeDepth tree) ++ "):\n"
-                       ++ joinLines (map ("  " ++) shown)
-        (shown, _) -> "Dependency tree (first 200 lines):\n"
-                      ++ joinLines (map ("  " ++) shown) ++ "\n  ..."
+treePreview tree
+    | null rest = "Dependency tree (depth " ++ show (treeDepth tree) ++ "):\n" ++ preview
+    | otherwise = "Dependency tree (first 200 lines):\n" ++ preview ++ "\n  ..."
+    where
+        (shown, rest) = splitAt 200 (treeLines tree)
+        preview = joinLines (map ("  " ++) shown)
 
 renderDependencyTree :: DependencyTree -> String
 renderDependencyTree = joinLines . treeLines
@@ -151,21 +154,12 @@ treeLines = foldTree nodeLines
                 label = "#" ++ show (taskId task) ++ " " ++ title task
                         ++ " [" ++ show (status task) ++ "]"
 
-formatPercent :: Float -> String
-formatPercent = printf "%.1f%%"
-
-renderCounts :: [(String, Int)] -> String
-renderCounts counts = intercalate ", " (map showCount counts)
-    where
-        showCount :: (String, Int) -> String
-        showCount (label, n) = label ++ " " ++ show n
-
 renderStatistics :: String -> Board -> String
 renderStatistics today board = joinLines
     [ "Tasks: " ++ show total
-    , "By status: " ++ renderCounts (map statusCount [Todo, Doing, Done])
-    , "By priority: " ++ renderCounts (map priorityCount [High, Medium, Low])
-    , "Completion: " ++ formatPercent (completionRate board)
+    , "By status: " ++ intercalate ", " (map statusCount [Todo, Doing, Done])
+    , "By priority: " ++ intercalate ", " (map priorityCount [High, Medium, Low])
+    , "Completion: " ++ printf "%.1f%%" (completionRate board)
       ++ " (" ++ show (countByStatus Done board) ++ " of " ++ show total ++ " done)"
     , "Ready: " ++ show ready ++ ", blocked: " ++ show blocked
       ++ ", overdue (open): " ++ show overdue
@@ -176,24 +170,24 @@ renderStatistics today board = joinLines
         blocked = length (blockedTasks board)
         overdue = length (overdueOpenTasks today board)
 
-        statusCount :: Status -> (String, Int)
-        statusCount s = (show s, countByStatus s board)
+        statusCount :: Status -> String
+        statusCount state = show state ++ " " ++ show (countByStatus state board)
 
-        priorityCount :: Priority -> (String, Int)
-        priorityCount p = (show p, countByPriority p board)
+        priorityCount :: Priority -> String
+        priorityCount level = show level ++ " " ++ show (countByPriority level board)
 
 -- The first group in the order can already be worked on.
 renderPlan :: Maybe Int -> Board -> String
 renderPlan limit board =
     case executionOrder board of
         Left err -> "Error: " ++ err
-        Right tasks ->
-            let selected = case limit of
+        Right tasks -> titled "Ready now" ready ++ "\n\n" ++ titled "After dependencies" later
+            where
+                selected = case limit of
                     Nothing -> tasks
                     Just n -> take n tasks
                 ready = takeWhile (dependenciesDone board) selected
                 later = drop (length ready) selected
-            in titled "Ready now" ready ++ "\n\n" ++ titled "After dependencies" later
 
 renderReport :: String -> Board -> String
 renderReport today board = intercalate "\n\n"
