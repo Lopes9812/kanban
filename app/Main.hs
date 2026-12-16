@@ -3,7 +3,7 @@ module Main where
 import Data.Char (toLower)
 import Data.Time (getZonedTime, localDay, zonedTimeToLocalTime)
 import System.Directory (doesFileExist)
-import System.IO (hFlush, stdout)
+import System.IO (hFlush, hIsTerminalDevice, stdout)
 import System.IO.Error (isEOFError, tryIOError)
 import Domain
 import Model
@@ -25,19 +25,32 @@ main = do
 
 menu :: String
 menu = unlines
-    [ ""
-    , "  1. View board       8. By priority       15. Save board (CSV)"
-    , "  2. Add task         9. Blocked tasks     16. By deadline"
-    , "  3. Remove task     10. Ready tasks       17. Search by title"
-    , "  4. Change status   11. Overdue tasks     18. Execution order"
-    , "  5. Edit task       12. Dependencies      19. Export summary (TXT)"
-    , "  6. Find by ID      13. Statistics        20. New empty board"
-    , "  7. By status       14. Load board         0. Exit"
+    [ border
+    , "|  1. View board     |  8. By priority      | 15. Save board (CSV)     |"
+    , "|  2. Add task       |  9. Blocked tasks    | 16. By deadline          |"
+    , "|  3. Remove task    | 10. Ready tasks      | 17. Search by title      |"
+    , "|  4. Change status  | 11. Overdue tasks    | 18. Execution order      |"
+    , "|  5. Edit task      | 12. Dependencies     | 19. Export summary (TXT) |"
+    , "|  6. Find by ID     | 13. Statistics       | 20. New empty board      |"
+    , "|  7. By status      | 14. Load board       |  0. Exit                 |"
+    , border
     ]
+    where
+        border :: String
+        border = "+--------------------+----------------------+--------------------------+"
+
+showMenu :: IO ()
+showMenu = do
+    terminal <- hIsTerminalDevice stdout
+    putStrLn ""
+    if terminal
+        then putStr ("\ESC[31m" ++ menu ++ "\ESC[0m")
+        else putStr menu
+    putStrLn ""
 
 menuLoop :: Board -> Bool -> IO ()
 menuLoop board modified = do
-    putStr menu
+    showMenu
     let mark = if modified then " (unsaved changes)" else ""
     putStrLn (show (length board) ++ " tasks" ++ mark)
     option <- prompt "Select an option: "
@@ -176,7 +189,9 @@ prompt :: String -> IO String
 prompt message = do
     putStr message
     hFlush stdout
-    getLine
+    input <- getLine
+    putStrLn ""
+    return input
 
 -- Keep asking the same question until the input can be parsed.
 ask :: String -> (String -> Either String a) -> IO a
