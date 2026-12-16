@@ -25,7 +25,9 @@ library
     hs-source-dirs:   src
     exposed-modules:  Model, Domain, Parsing, Persistence, Reports, Sample
     other-modules:    Dependencies
-    build-depends:    time >= 1.9 && < 2
+    build-depends:    time >= 1.9 && < 2,
+                      directory >= 1.3 && < 2,
+                      filepath >= 1.4 && < 2
 
 executable haskban
     import:           settings

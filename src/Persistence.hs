@@ -1,5 +1,8 @@
 module Persistence (loadBoard, saveBoard, saveText) where
 
+import Control.Exception (bracketOnError)
+import System.Directory (removeFile, renameFile)
+import System.FilePath (takeDirectory)
 import System.IO
 import System.IO.Error (tryIOError)
 import Domain (validateBoard)
@@ -18,7 +21,7 @@ loadBoard path = do
             hSetEncoding handle utf8_bom
             hGetContents' handle
 
--- Check the data before opening the destination for writing.
+-- Validate the board before writing any data.
 saveBoard :: FilePath -> Board -> IO (Either String ())
 saveBoard path board =
     case validateBoard board of
@@ -27,11 +30,20 @@ saveBoard path board =
 
 saveText :: FilePath -> String -> IO (Either String ())
 saveText path text = do
-    result <- tryIOError (withFile path WriteMode writeText)
+    result <- tryIOError (bracketOnError openTemp cleanup writeText)
     case result of
-        Left err -> return (Left (show err))
+        Left err -> return (Left ("Could not save " ++ path ++ ": " ++ show err))
         Right () -> return (Right ())
     where
-        writeText handle = do
+        -- Keep the temporary file beside the original so one rename replaces it.
+        openTemp = openTempFile (takeDirectory path) "haskban.tmp"
+
+        writeText (temp, handle) = do
             hSetEncoding handle utf8
             hPutStr handle text
+            hClose handle
+            renameFile temp path
+
+        cleanup (temp, handle) = do
+            _ <- tryIOError (hClose handle)
+            removeFile temp

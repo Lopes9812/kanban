@@ -410,6 +410,16 @@ parsingTests =
         (parseBoard "1,X,Todo,High,,2 a")
     , assertError "reject empty dependency IDs in the demo format" "Line 1: Empty dependency ID"
         (parseBoard "1|X|Todo|High|-|2,,3")
+    , assertEqual "Enter keeps the existing dependencies" (Right [3])
+        (parseDependencyInput [3] "")
+    , assertEqual "whitespace cannot clear dependencies" (Right [3])
+        (parseDependencyInput [3] "  \t ")
+    , assertEqual "n clears dependencies" (Right [])
+        (parseDependencyInput [3] "n")
+    , assertEqual "a new list replaces the old dependencies" (Right [1,2])
+        (parseDependencyInput [3] " 1  2 ")
+    , assertEqual "the menu command n is not a dependency ID in a file" True
+        (isLeft (parseBoard "1,X,Todo,High,,n"))
     , assertError "reject a zero ID" "Expected a positive ID" (parseId "0")
     , assertError "reject overflow" "Expected a positive ID"
         (parseId (show (toInteger (maxBound :: Int) + 1)))
@@ -433,6 +443,9 @@ fileTests = do
     loaded <- loadBoard path
     invalid <- saveBoard path boardWithCycle
     preserved <- loadBoard path
+    -- A lone surrogate cannot be encoded in UTF-8. The write fails after it starts.
+    failedWrite <- saveText path "partial\xD800"
+    afterFailure <- loadBoard path
     removeFile path
     missing <- loadBoard path
     return
@@ -441,6 +454,8 @@ fileTests = do
         , assertEqual "read back the exact tasks" (Right board) loaded
         , assertError "reject invalid data before writing" "Board contains a dependency cycle" invalid
         , assertEqual "failed validation preserves the file" (Right board) preserved
+        , assertEqual "report a UTF-8 encoding failure" True (isLeft failedWrite)
+        , assertEqual "a failed write preserves the previous board" (Right board) afterFailure
         , assertEqual "missing file returns an error" True (isLeft missing)
         ]
 

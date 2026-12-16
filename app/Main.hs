@@ -190,10 +190,6 @@ readDate :: String -> Either String (Maybe String)
 readDate "n" = Right Nothing
 readDate text = parseDeadline text
 
-readDeps :: String -> Either String [TaskId]
-readDeps "n" = Right []
-readDeps text = parseDependencies text
-
 readLimit :: String -> Either String (Maybe Int)
 readLimit "" = Right Nothing
 readLimit text =
@@ -206,7 +202,7 @@ readTask tid = do
     name <- ask "Title: " readTitle
     level <- ask priorityPrompt parsePriorityChoice
     date <- ask deadlinePrompt readDate
-    deps <- ask dependenciesPrompt readDeps
+    deps <- ask dependenciesPrompt (parseDependencyInput [])
     return (Task tid name Todo level date deps)
 
 editTask :: Task -> IO Task
@@ -216,7 +212,7 @@ editTask task = do
     name <- ask "Title: " (keep (title task) readTitle)
     level <- ask priorityPrompt (keep (priority task) parsePriorityChoice)
     date <- ask deadlinePrompt (keep (deadline task) readDate)
-    deps <- ask dependenciesPrompt (keep (dependencies task) readDeps)
+    deps <- ask dependenciesPrompt (parseDependencyInput (dependencies task))
     return task { title = name, priority = level, deadline = date, dependencies = deps }
     where
         keep old _ "" = Right old

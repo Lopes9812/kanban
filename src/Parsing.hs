@@ -1,5 +1,5 @@
 module Parsing
-    ( parseBoard, boardToCSV, parseId, parseDeadline, parseDependencies
+    ( parseBoard, boardToCSV, parseId, parseDeadline, parseDependencies, parseDependencyInput
     ) where
 
 import Data.Char (isDigit, isSpace)
@@ -24,6 +24,13 @@ parseDeadline date
 
 parseDependencies :: String -> Either String [TaskId]
 parseDependencies = mapM parseId . words
+
+-- In the menu, blank input keeps the current links and only n clears them.
+parseDependencyInput :: [TaskId] -> String -> Either String [TaskId]
+parseDependencyInput current text
+    | all isSpace text = Right current
+    | text == "n" = Right []
+    | otherwise = parseDependencies text
 
 parseStatus :: String -> Either String Status
 parseStatus "Todo" = Right Todo

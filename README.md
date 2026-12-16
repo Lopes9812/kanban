@@ -7,7 +7,7 @@ which tasks are blocked and proposes a valid order for the remaining work.
 ## Run
 
 From the repository root, use GHC 9.10.3 or 9.6.6. The project uses only
-`base`, `time` and `directory`, included with GHC.
+`base`, `time`, `directory` and `filepath`, included with GHC.
 
 ```sh
 runghc -isrc app/Main.hs
@@ -43,12 +43,15 @@ or **14** to load the ten tasks in `data/demo.txt`.
 
 New tasks start in `Todo` with the first free positive ID. In option **5**,
 press Enter to keep any field. Type the full list of dependency IDs separated
-by spaces to add or remove links. Enter `n` to clear the list or deadline.
+by spaces to add or remove links. Spaces alone keep the existing dependencies.
+Enter `n` to clear the list or deadline.
 Status changes use option **4**.
 
 A failed operation keeps the current board. Unsaved changes require confirmation
 before loading, starting over or quitting. Only saving the CSV clears the
 unsaved flag. Option **19** exports a summary that cannot be reloaded as a board.
+Both operations write to a temporary file in the destination folder. The original
+file is replaced only after the new file has been written and closed successfully.
 
 ## Board rules
 
